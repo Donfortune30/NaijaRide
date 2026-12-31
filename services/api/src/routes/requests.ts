@@ -1,0 +1,9 @@
+import { Router } from "express";
+import { z } from "zod";
+import { pool } from "../db";
+const router=Router();
+const schema=z.object({customerId:z.string().uuid().optional(),service:z.enum(["ride","haul"]),pickupLabel:z.string().min(3).max(240),destinationLabel:z.string().min(3).max(240),pickupLat:z.number().min(-90).max(90),pickupLng:z.number().min(-180).max(180),destinationLat:z.number().min(-90).max(90),destinationLng:z.number().min(-180).max(180),vehicleCategory:z.string().max(80).optional(),notes:z.string().max(1000).optional(),scheduledAt:z.string().datetime().optional()});
+router.post("/",async(req,res,next)=>{const parsed=schema.safeParse(req.body);if(!parsed.success)return res.status(400).json({error:"Invalid request",details:parsed.error.flatten()});if(!pool)return res.status(503).json({error:"Request service is temporarily unavailable"});
+try{const v=parsed.data;const result=await pool.query(`INSERT INTO service_requests (customer_id,service_type,status,pickup_label,destination_label,pickup_lat,pickup_lng,destination_lat,destination_lng,vehicle_category,notes,scheduled_at) VALUES ($1,$2,'requested',$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id,service_type,status,created_at`,[v.customerId??null,v.service,v.pickupLabel,v.destinationLabel,v.pickupLat,v.pickupLng,v.destinationLat,v.destinationLng,v.vehicleCategory??null,v.notes??null,v.scheduledAt??null]);return res.status(201).json({request:result.rows[0]});}catch(error){return next(error);}});
+router.get("/:id",async(req,res,next)=>{if(!pool)return res.status(503).json({error:"Request service is temporarily unavailable"});try{const result=await pool.query("SELECT id,service_type,status,pickup_label,destination_label,vehicle_category,created_at,updated_at FROM service_requests WHERE id=$1",[req.params.id]);if(!result.rowCount)return res.status(404).json({error:"Request not found"});return res.json({request:result.rows[0]});}catch(error){return next(error);}});
+export default router;

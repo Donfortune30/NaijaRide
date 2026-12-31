@@ -1,2 +1,8 @@
-# API
-Express/TypeScript foundation. Run `npm install`, then `npm run dev --workspace @naijaride/api`. Health: `GET /health`. Estimate requests are validated but intentionally return HTTP 501 until the zone/rate engine is implemented; no fake fare is returned. Database, auth, dispatch, provider integrations and production hardening are later milestones.
+# NaijaRide API
+Express/TypeScript API. Configure `DATABASE_URL`, apply SQL migrations in `migrations/` to PostgreSQL 16 with PostGIS, then run `npm run dev --workspace @naijaride/api`.
+
+- `GET /health` reports API process health.
+- `POST /v1/requests` validates and persists a ride/haul request with pickup and destination coordinates.
+- `GET /v1/requests/:id` retrieves request status.
+
+Requests return 503 when no database is configured; the API never pretends a request was saved. Authentication/authorization must be added before exposing customer IDs or operational endpoints publicly. Fare quoting and driver dispatch are not yet enabled.
