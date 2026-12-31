@@ -1,0 +1,2 @@
+# API
+Express/TypeScript foundation. Run `npm install`, then `npm run dev --workspace @naijaride/api`. Health: `GET /health`. Estimate requests are validated but intentionally return HTTP 501 until the zone/rate engine is implemented; no fake fare is returned. Database, auth, dispatch, provider integrations and production hardening are later milestones.

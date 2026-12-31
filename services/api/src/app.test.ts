@@ -1,0 +1,2 @@
+import {describe,it,expect} from "vitest"; import request from "supertest"; import {app} from "./app";
+describe("API foundation",()=>{it("returns health",async()=>{const r=await request(app).get("/health");expect(r.status).toBe(200);expect(r.body.service).toBe("naijaride-api");});it("validates estimate input",async()=>{const r=await request(app).post("/v1/requests/estimate").send({pickup:"x"});expect(r.status).toBe(400);});});
