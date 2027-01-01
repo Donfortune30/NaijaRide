@@ -56,6 +56,10 @@ jobs:
 
       - name: Build bundled Android APK
         working-directory: apps/mobile/android
+        env:
+          EXPO_PUBLIC_NAIJARIDE_API_URL: https://naijaride-api.onrender.com
+          # Expo inlines EXPO_PUBLIC variables when Metro creates the JS bundle during Gradle.
+          EXPO_PUBLIC_NAIJARIDE_DEV_AUTH_BYPASS: "true"
         run: ./gradlew --no-daemon assembleRelease
 
       - name: Verify the APK contains the JavaScript bundle
