@@ -107,7 +107,7 @@ router.patch("/:id", requireRoles("admin"), async (req, res, next) => {
       await client.query("ROLLBACK");
       return res.status(400).json({ error: "Draw a valid zone that overlaps Nigeria. Check the polygon coordinates." });
     }
-    await writeAudit(client, req, "service_zone.updated", req.params.id, { before: current.rows[0], after: { name: updated.rows[0].name, serviceTypes: updated.rows[0].service_types, isActive: updated.rows[0].is_active } });
+    await writeAudit(client, req, "service_zone.updated", String(req.params.id), { before: current.rows[0], after: { name: updated.rows[0].name, serviceTypes: updated.rows[0].service_types, isActive: updated.rows[0].is_active } });
     await client.query("COMMIT");
     return res.json({ zone: updated.rows[0] });
   } catch (error: any) {
@@ -126,7 +126,7 @@ router.delete("/:id", requireRoles("admin"), async (req, res, next) => {
     const found = await client.query("SELECT id,name FROM service_zones WHERE id=$1 FOR UPDATE", [req.params.id]);
     if (!found.rowCount) { await client.query("ROLLBACK"); return res.status(404).json({ error: "Service zone not found" }); }
     await client.query("DELETE FROM service_zones WHERE id=$1", [req.params.id]);
-    await writeAudit(client, req, "service_zone.deleted", req.params.id, { name: found.rows[0].name });
+    await writeAudit(client, req, "service_zone.deleted", String(req.params.id), { name: found.rows[0].name });
     await client.query("COMMIT");
     return res.json({ deleted: true, id: req.params.id });
   } catch (error) { await client.query("ROLLBACK"); return next(error); }
