@@ -9,6 +9,8 @@ import documents from "./routes/documents";
 import pricing from "./routes/pricing";
 import locations from "./routes/locations";
 import incidents from "./routes/incidents";
+import zones from "./routes/zones";
+import audit from "./routes/audit";
 import { pool } from "./db";
 
 const app = express();
@@ -67,6 +69,8 @@ app.use(
 );
 app.use("/v1/requests", requests);
 app.use("/v1/incidents", incidents);
+app.use("/v1/admin/zones", zones);
+app.use("/v1/admin/audit-log", audit);
 
 app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
   console.error("Unhandled API error", err);
