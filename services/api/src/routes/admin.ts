@@ -63,6 +63,22 @@ router.patch("/vehicles/:id/review",requireRoles("admin"),async(req,res,next)=>{
  }catch(error){await client.query("ROLLBACK");return next(error);}
  finally{client.release();}
 });
+router.get("/users",requireRoles("admin","support"),async(req,res,next)=>{
+ if(!pool)return res.status(503).json({error:"Operations database unavailable"});
+ const parsed=z.object({q:z.string().trim().max(100).optional(),role:z.enum(["customer","driver","haulier","admin","support"]).optional(),status:z.string().trim().min(1).max(32).optional()}).safeParse(req.query);
+ if(!parsed.success)return res.status(400).json({error:"Invalid directory filters"});
+ try{
+  const result=await pool.query(
+   `SELECT id,full_name,phone_e164,role,account_status,created_at,updated_at
+    FROM users
+    WHERE ($1::text IS NULL OR role=$1)
+      AND ($2::text IS NULL OR account_status=$2)
+      AND ($3::text IS NULL OR full_name ILIKE '%'||$3||'%' OR phone_e164 ILIKE '%'||$3||'%')
+    ORDER BY created_at DESC LIMIT 100`,
+   [parsed.data.role??null,parsed.data.status??null,parsed.data.q||null]);
+  return res.json({users:result.rows});
+ }catch(error){return next(error);}
+});
 router.get("/overview",requireRoles("admin","support"),async(req,res,next)=>{
  if(!pool)return res.status(503).json({error:"Operations database unavailable"});
  try{
