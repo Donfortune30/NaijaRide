@@ -33,6 +33,12 @@ async function geocode(address: string): Promise<GeoPoint> {
   return response.results[0];
 }
 
+type LocationSuggestion = GeoPoint;
+function LocationPicker({ id, value, onChange, onSelect, placeholder, pinClass }: { id:string; value:string; onChange:(value:string)=>void; onSelect:(point:GeoPoint)=>void; placeholder:string; pinClass:string }) {
+  const [items,setItems]=useState<LocationSuggestion[]>([]); const [loading,setLoading]=useState(false); const [open,setOpen]=useState(false);
+  useEffect(()=>{ const query=value.trim(); if(query.length<3){setItems([]);setOpen(false);return;} let active=true; const timer=window.setTimeout(async()=>{setLoading(true);try{const result=await api<{results:LocationSuggestion[]}>("/v1/locations/search?q="+encodeURIComponent(query));if(active){setItems(result.results);setOpen(true);}}catch{if(active){setItems([]);setOpen(false);}}finally{if(active)setLoading(false);}},450);return()=>{active=false;window.clearTimeout(timer);};},[value]);
+  return <div className="location-picker"><div className="location-field"><span className={"pin "+pinClass}/><input id={id} value={value} onChange={e=>onChange(e.target.value)} onFocus={()=>{if(items.length)setOpen(true);}} onBlur={()=>window.setTimeout(()=>setOpen(false),160)} placeholder={placeholder} required minLength={3} autoComplete="off" aria-autocomplete="list" aria-expanded={open}/>{loading&&<span className="location-loading">Searching…</span>}</div>{open&&items.length>0&&<div className="location-suggestions" role="listbox">{items.map((item,index)=><button type="button" key={item.lat+":"+item.lon+":"+index} role="option" onMouseDown={e=>e.preventDefault()} onClick={()=>{onChange(item.display_name);onSelect(item);setOpen(false);}}><span className="suggestion-pin">⌖</span><span>{item.display_name}</span></button>)}</div>}{open&&!loading&&items.length===0&&<div className="location-no-results">No exact match. Try adding a street, estate, area or nearby landmark.</div>}</div>;
+}
 function App() {
   const [mode, setMode] = useState<Mode>("ride");
   const [authOpen, setAuthOpen] = useState(false);
@@ -50,6 +56,7 @@ function App() {
   const [token, setToken] = useState(() => localStorage.getItem("naijaride_token") || "");
   const [pickup, setPickup] = useState("");
   const [destination, setDestination] = useState("");
+  const [mapPreview, setMapPreview] = useState("");
   const [vehicle, setVehicle] = useState("Standard car");
   const [requests, setRequests] = useState<ServiceRequest[]>([]);
   const [jobs, setJobs] = useState<ServiceRequest[]>([]);
@@ -206,17 +213,17 @@ function App() {
         </div>
         <div className="booking-wrap" id="services">
           <div className="booking-card">
-            <div className="booking-heading"><div><span className="mini-label">LET'S GET YOU MOVING</span><h2>Where to?</h2></div><span className="live-pill"><i/> NIGERIA</span></div>
+            {mapPreview && <div className="map-preview"><div className="map-preview-label">LOCATION PREVIEW <a href={"https://www.google.com/maps/search/?api=1&query="+encodeURIComponent(mapPreview)} target="_blank" rel="noreferrer">Open Google Maps ↗</a></div><iframe title="Selected location on Google Maps" src={"https://maps.google.com/maps?q="+encodeURIComponent(mapPreview)+"&output=embed"} loading="lazy" referrerPolicy="no-referrer-when-downgrade"/></div>}<div className="booking-heading"><div><span className="mini-label">LET'S GET YOU MOVING</span><h2>Where to?</h2></div><span className="live-pill"><i/> NIGERIA</span></div>
             <div className="mode-switch" role="tablist" aria-label="Choose a service">
               <button role="tab" aria-selected={mode === "ride"} className={mode === "ride" ? "selected" : ""} onClick={() => setMode("ride")}><span>↗</span> Ride</button>
               <button role="tab" aria-selected={mode === "haul"} className={mode === "haul" ? "selected" : ""} onClick={() => setMode("haul")}><span>▣</span> Send a load</button>
             </div>
             <form onSubmit={submitTrip}>
               <label className="field-label" htmlFor="pickup">{mode === "ride" ? "PICKUP LOCATION" : "PICKUP / COLLECTION"}</label>
-              <div className="location-field"><span className="pin pin-green"/><input id="pickup" value={pickup} onChange={e=>setPickup(e.target.value)} placeholder="Enter pickup area or address" required minLength={3}/></div>
+              <LocationPicker id="pickup" value={pickup} onChange={setPickup} onSelect={point=>setMapPreview(point.display_name)} placeholder="Search pickup area, street or landmark" pinClass="pin-green"/>
               <div className="route-connector"><span/></div>
               <label className="field-label" htmlFor="destination">{mode === "ride" ? "YOUR DESTINATION" : "DELIVERY ADDRESS"}</label>
-              <div className="location-field"><span className="pin pin-blue"/><input id="destination" value={destination} onChange={e=>setDestination(e.target.value)} placeholder="Where are you going?" required minLength={3}/></div>
+              <LocationPicker id="destination" value={destination} onChange={setDestination} onSelect={point=>setMapPreview(point.display_name)} placeholder="Search destination or nearby landmark" pinClass="pin-blue"/>
               {mode === "haul" ? <><label className="field-label vehicle-label" htmlFor="vehicle">VEHICLE / LOAD TYPE</label><select id="vehicle" value={vehicle} onChange={e=>setVehicle(e.target.value)}><option>Standard car</option><option>Bike / dispatch</option><option>Small van</option><option>Pickup truck</option><option>3-ton truck</option><option>Heavy-duty truck</option></select></> : <div className="service-note"><span>✦</span> Locations are checked against OpenStreetMap before booking</div>}
               <button className="button button-wide" type="submit" disabled={busy}>{busy ? "Locating / submitting…" : mode === "ride" ? "Request a ride" : "Request haulage"} <span>→</span></button>
             </form>
