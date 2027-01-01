@@ -200,6 +200,71 @@ router.post("/:id/cancel", requireRoles("customer"), async (req, res, next) => {
   }
 });
 
+const locationSchema = z.object({
+  latitude: z.number().finite().min(-90).max(90),
+  longitude: z.number().finite().min(-180).max(180),
+  accuracyM: z.number().finite().min(0).max(10000).optional(),
+  headingDeg: z.number().finite().min(0).max(360).optional(),
+  speedMps: z.number().finite().min(0).max(150).optional()
+});
+
+// Only the assigned driver/haulier may publish location for an active trip.
+// A single upserted row per request keeps the live-location store bounded.
+router.put("/:id/location", requireRoles("driver", "haulier"), async (req, res, next) => {
+  const parsed = locationSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid location", details: parsed.error.flatten() });
+  if (!pool || !req.authUser) return unavailable(res);
+  try {
+    const result = await pool.query(
+      `INSERT INTO trip_live_locations
+        (request_id,driver_id,latitude,longitude,accuracy_m,heading_deg,speed_mps,recorded_at,updated_at)
+       SELECT r.id,$2,$3,$4,$5,$6,$7,now(),now()
+       FROM service_requests r
+       WHERE r.id=$1 AND r.assigned_driver_id=$2
+         AND r.status IN ('driver_assigned','arriving','in_progress')
+       ON CONFLICT (request_id) DO UPDATE SET
+         driver_id=EXCLUDED.driver_id,latitude=EXCLUDED.latitude,longitude=EXCLUDED.longitude,
+         accuracy_m=EXCLUDED.accuracy_m,heading_deg=EXCLUDED.heading_deg,
+         speed_mps=EXCLUDED.speed_mps,recorded_at=now(),updated_at=now()
+       RETURNING request_id,latitude,longitude,accuracy_m,heading_deg,speed_mps,recorded_at`,
+      [req.params.id, req.authUser.id, parsed.data.latitude, parsed.data.longitude,
+       parsed.data.accuracyM ?? null, parsed.data.headingDeg ?? null, parsed.data.speedMps ?? null]
+    );
+    if (!result.rowCount) return res.status(409).json({ error: "Only the assigned partner can share location during an active trip" });
+    return res.json({ location: result.rows[0] });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// Customer and assigned partner can read the latest location; operations can
+// inspect it for support and safety. Stale coordinates are returned with their
+// timestamp so clients can display freshness accurately.
+router.get("/:id/location", requireActive, async (req, res, next) => {
+  if (!pool || !req.authUser) return unavailable(res);
+  try {
+    const requestResult = await pool.query(
+      "SELECT customer_id,assigned_driver_id FROM service_requests WHERE id=$1",
+      [req.params.id]
+    );
+    if (!requestResult.rowCount) return res.status(404).json({ error: "Request not found" });
+    const trip = requestResult.rows[0];
+    const operations = ["admin", "support"].includes(req.authUser.role);
+    if (!operations && trip.customer_id !== req.authUser.id && trip.assigned_driver_id !== req.authUser.id) {
+      return res.status(403).json({ error: "You cannot access this trip location" });
+    }
+    const result = await pool.query(
+      `SELECT latitude,longitude,accuracy_m,heading_deg,speed_mps,recorded_at,
+              (recorded_at > now() - interval '60 seconds') AS is_fresh
+       FROM trip_live_locations WHERE request_id=$1`,
+      [req.params.id]
+    );
+    return res.json({ location: result.rows[0] ?? null });
+  } catch (error) {
+    return next(error);
+  }
+});
+
 router.get("/:id", requireActive, async (req, res, next) => {
   if (!pool || !req.authUser) return unavailable(res);
   try {
