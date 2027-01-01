@@ -96,7 +96,7 @@ function App() {
   async function requestCode(event: FormEvent) {
     event.preventDefault(); setError(""); setNotice("");
     const entered = phone.trim().replace(/[\s()-]/g, "");
-    const normalized = entered.startsWith("0") ? \`+234\${entered.slice(1)}\` : entered.startsWith("234") ? \`+\${entered}\` : entered;
+    const normalized = entered.startsWith("0") ? "+234" + entered.slice(1) : entered.startsWith("234") ? "+" + entered : entered;
     if (!/^\+234[789]\d{8}$/.test(normalized)) { setError("Enter a valid Nigerian mobile number, e.g. +2348012345678."); return; }
     setBusy(true);
     try {
