@@ -35,12 +35,11 @@ function normalizePhone(value: string) {
   return "+234" + digits;
 }
 async function geocode(address: string) {
-  const url = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=ng&q=" + encodeURIComponent(address);
-  const response = await fetch(url, { headers: { Accept: "application/json" } });
-  if (!response.ok) throw new Error("Location search is unavailable. Try again.");
-  const results = await response.json() as Array<{ lat: string; lon: string }>;
-  if (!results.length) throw new Error("Location not found. Add a nearby landmark or more detail.");
-  return { lat: Number(results[0].lat), lng: Number(results[0].lon) };
+  const result = await api<{ results: Array<{ lat: number; lon: number; display_name: string }> }>(
+    "/v1/locations/search?q=" + encodeURIComponent(address)
+  );
+  if (!result.results.length) throw new Error("Location not found. Add a nearby landmark or more detail.");
+  return { lat: result.results[0].lat, lng: result.results[0].lon };
 }
 
 export default function App() {
