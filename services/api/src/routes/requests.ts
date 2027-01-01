@@ -14,7 +14,7 @@ const createSchema = z.object({
   pickupLng: z.number().min(-180).max(180),
   destinationLat: z.number().min(-90).max(90),
   destinationLng: z.number().min(-180).max(180),
-  vehicleCategory: z.string().trim().min(1).max(80).optional(),
+  vehicleCategory: z.enum(["van","pickup","truck","flatbed"]).optional(),
   notes: z.string().trim().max(1000).optional(),
   scheduledAt: z.string().datetime().optional()
 });
@@ -29,6 +29,7 @@ router.post("/", requireRoles("customer"), async (req, res, next) => {
   if (!parsed.success) return res.status(400).json({ error: "Invalid request", details: parsed.error.flatten() });
   if (!pool || !req.authUser) return unavailable(res);
   const value = parsed.data;
+  if (value.service === "haul" && !value.vehicleCategory) return res.status(400).json({ error: "Choose a haulage vehicle category" });
   if (value.scheduledAt && new Date(value.scheduledAt).getTime() <= Date.now()) {
     return res.status(400).json({ error: "Scheduled time must be in the future" });
   }
