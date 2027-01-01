@@ -6,7 +6,7 @@ import { issueAccessToken, authenticate } from "../auth";
 import { sendOtpSms } from "../providers/sms";
 
 const router = Router();
-const phoneSchema = z.string().regex(/^\+234[789][01]\d{8}$/, "Use a valid Nigerian mobile number in +234 format");
+const phoneSchema = z.string().regex(/^\+234[789]\d{8}$/, "Use a valid Nigerian mobile number in +234 format");
 const requestSchema = z.object({
   phone: phoneSchema,
   fullName: z.string().trim().min(2).max(160),
