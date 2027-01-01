@@ -47,6 +47,7 @@ export default function App() {
   const [token, setToken] = useState("");
   const [ready, setReady] = useState(false);
   const [screen, setScreen] = useState<"home" | "activity" | "partner" | "profile">("home");
+  const [settingsSection,setSettingsSection]=useState<"home"|"account"|"safety"|"preferences">("home");
   const [mode, setMode] = useState<"ride" | "haul">("ride");
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("+234");
@@ -405,7 +406,7 @@ export default function App() {
         </View> : <>
           <View style={s.welcome}><View><Text style={s.eyebrow}>WELCOME BACK</Text><Text style={s.heroSmall}>Hello, {user.fullName.split(" ")[0]}.</Text></View><View style={s.avatar}><Text style={s.avatarText}>{user.fullName.slice(0,1).toUpperCase()}</Text></View></View>
           <View style={s.status}><View style={s.dot}/><Text style={s.statusText}>{user.role.toUpperCase()} · {user.accountStatus.replace("_"," ").toUpperCase()}</Text></View>
-          {user.role === "customer" ? screen === "activity" ? <View style={s.panel}><Text style={s.panelTitle}>Your requests</Text>{history.length ? history.map(item=><View key={item.id}><JobCard job={item}/>{["driver_assigned","arriving","in_progress"].includes(item.status) && <><TrackingCard location={liveLocations[item.id] ?? null} onOpenMap={loc => { if (loc) void Linking.openURL("https://www.google.com/maps/search/?api=1&query=" + loc.latitude + "," + loc.longitude); }}/><Pressable disabled={busy} onPress={()=>sendSOS(item)} style={{backgroundColor:"#8d2635",padding:13,borderRadius:10,marginTop:8,alignItems:"center"}}><Text style={{color:"#fff",fontWeight:"800"}}>{busy?"PLEASE WAIT…":"SOS · EMERGENCY ASSISTANCE"}</Text></Pressable></>}</View>) : <Text style={s.sub}>Your ride and haulage history will appear here.</Text>}<Primary title="Refresh" onPress={loadData}/></View> : screen === "profile" ? <View style={s.panel}><Text style={s.panelTitle}>Your profile</Text><Text style={s.profileName}>{user.fullName}</Text><Text style={s.sub}>{user.phone}</Text><Text style={s.sub}>Passenger account</Text><Primary title="Sign out" onPress={signOut}/></View> : <View style={s.panel}>
+          {user.role === "customer" ? screen === "activity" ? <View style={s.panel}><Text style={s.panelTitle}>Your requests</Text>{history.length ? history.map(item=><View key={item.id}><JobCard job={item}/>{["driver_assigned","arriving","in_progress"].includes(item.status) && <><TrackingCard location={liveLocations[item.id] ?? null} onOpenMap={loc => { if (loc) void Linking.openURL("https://www.google.com/maps/search/?api=1&query=" + loc.latitude + "," + loc.longitude); }}/><Pressable disabled={busy} onPress={()=>sendSOS(item)} style={{backgroundColor:"#8d2635",padding:13,borderRadius:10,marginTop:8,alignItems:"center"}}><Text style={{color:"#fff",fontWeight:"800"}}>{busy?"PLEASE WAIT…":"SOS · EMERGENCY ASSISTANCE"}</Text></Pressable></>}</View>) : <Text style={s.sub}>Your ride and haulage history will appear here.</Text>}<Primary title="Refresh" onPress={loadData}/></View> : screen === "profile" ? <SettingsPanel user={user} section={settingsSection} onOpen={setSettingsSection} onSignOut={signOut} onPartner={()=>setScreen("partner")}/> : <View style={s.panel}>
             <Text style={s.panelTitle}>Where are you going?</Text>
             <View style={s.roleRow}><Choice active={mode==="ride"} onPress={()=>{setMode("ride");setFareQuote(null);setQuotedRoute(null);}}>Ride</Choice><Choice active={mode==="haul"} onPress={()=>{setMode("haul");setFareQuote(null);setQuotedRoute(null);}}>Send a load</Choice></View>
             <LocationField label="PICKUP LOCATION" value={pickup} onChange={v=>{setPickup(v);setFareQuote(null);setQuotedRoute(null);}} placeholder="Search pickup area, street or landmark" />
@@ -413,7 +414,7 @@ export default function App() {
             {mode==="haul" && <><Text style={s.label}>VEHICLE CATEGORY</Text><View style={s.roleRow}>{["van","pickup","truck","flatbed"].map(item=><Choice key={item} active={loadType===item} onPress={()=>{setLoadType(item);setFareQuote(null);setQuotedRoute(null);}}>{item}</Choice>)}</View></>}
             {fareQuote && <View style={s.quoteCard}><Text style={s.quoteLabel}>ESTIMATED FARE</Text><Text style={s.quoteAmount}>₦{fareQuote.fareNaira.toLocaleString("en-NG",{minimumFractionDigits:2,maximumFractionDigits:2})}</Text><Text style={s.quoteMeta}>{fareQuote.distanceKm.toFixed(2)} km route · {fareQuote.billableKm} billable km</Text><Text style={s.quoteMeta}>Includes base fare and distance charge. Final fare may change if the route changes.</Text></View>}<Primary title={busy ? "Please wait…" : quotedRoute && quotedRoute.key===currentRouteKey() ? (fareQuote ? "Confirm booking" : "Submit request") : "Get fare estimate"} onPress={createRequest} disabled={busy}/>
             <Text style={s.hint}>Locations are searched within Nigeria. Any fare must be confirmed before travel.</Text>
-          </View> : <View style={s.panel}>
+          </View> : screen === "profile" ? <SettingsPanel user={user} section={settingsSection} onOpen={setSettingsSection} onSignOut={signOut} onPartner={()=>setScreen("partner")}/> : <View style={s.panel}>
             <Text style={s.panelTitle}>Partner workspace</Text>
             <Text style={s.sub}>Register a vehicle to unlock job access after operations approval.</Text>
             <Field label="VEHICLE REGISTRATION" value={registration} onChange={setRegistration} placeholder="ABC-123-XY"/>
@@ -450,10 +451,49 @@ export default function App() {
     {user && <View style={s.tabbar}>
       <Tab title="Home" active={screen==="home"} onPress={()=>setScreen("home")}/>
       <Tab title={user.role==="customer"?"Activity":"Partner"} active={screen==="activity"||screen==="partner"} onPress={()=>setScreen(user.role==="customer"?"activity":"partner")}/>
-      <Tab title="Profile" active={screen==="profile"} onPress={()=>setScreen("profile")}/>
+      <Tab title="Settings" active={screen==="profile"} onPress={()=>{setSettingsSection("home");setScreen("profile");}}/>
     </View>}
   </SafeAreaView>;
 }
+
+function SettingsPanel({user,section,onOpen,onSignOut,onPartner}:{user:User;section:"home"|"account"|"safety"|"preferences";onOpen:(section:"home"|"account"|"safety"|"preferences")=>void;onSignOut:()=>void;onPartner:()=>void}) {
+ const row=(title:string,subtitle:string,action:()=>void)=> <Pressable key={title} onPress={action} style={s.settingsRow}><View style={s.settingsRowText}><Text style={s.settingsRowTitle}>{title}</Text><Text style={s.settingsRowSub}>{subtitle}</Text></View><Text style={s.settingsArrow}>›</Text></Pressable>;
+ if(section!=="home") return <View style={s.panel}>
+   <Pressable onPress={()=>onOpen("home")} style={s.settingsBack}><Text style={s.link}>‹  Settings</Text></Pressable>
+   <Text style={s.panelTitle}>{section==="account"?"Personal information":section==="safety"?"Safety centre":"App preferences"}</Text>
+   {section==="account" ? <>
+     <View style={s.settingsDetail}><Text style={s.label}>FULL NAME</Text><Text style={s.settingsValue}>{user.fullName}</Text></View>
+     <View style={s.settingsDetail}><Text style={s.label}>PHONE NUMBER</Text><Text style={s.settingsValue}>{user.phone}</Text></View>
+     <View style={s.settingsDetail}><Text style={s.label}>ACCOUNT TYPE</Text><Text style={s.settingsValue}>{user.role==="customer"?"Passenger":user.role==="driver"?"Driver partner":"Haulage partner"}</Text></View>
+     <View style={s.settingsDetail}><Text style={s.label}>ACCOUNT STATUS</Text><Text style={s.settingsValue}>{user.accountStatus.replace(/_/g," ")}</Text></View>
+     <Text style={s.hint}>Your phone number is your account identifier. Contact operations to request a verified change.</Text>
+   </> : section==="safety" ? <>
+     <View style={s.settingsInfo}><Text style={s.settingsRowTitle}>Emergency assistance</Text><Text style={s.settingsRowSub}>During an active trip, use the SOS button on the trip card to alert NaijaRide operations. If you are in immediate danger, call Nigeria's emergency number.</Text></View>
+     <Primary title="Call emergency services · 112" onPress={()=>void Linking.openURL("tel:112").catch(()=>Alert.alert("Unable to open phone","Please dial 112 from your phone."))}/>
+     <View style={s.settingsInfo}><Text style={s.settingsRowTitle}>Location sharing</Text><Text style={s.settingsRowSub}>{user.role==="customer"?"The app displays the assigned partner's latest shared GPS position during an active trip.":"Your foreground GPS position is shared only while an assigned trip is active."}</Text></View>
+     <View style={s.settingsInfo}><Text style={s.settingsRowTitle}>SOS reports</Text><Text style={s.settingsRowSub}>SOS alerts are sent to the NaijaRide operations safety queue with available trip and location context.</Text></View>
+   </> : <>
+     <View style={s.settingsDetail}><Text style={s.label}>COUNTRY / REGION</Text><Text style={s.settingsValue}>Nigeria · Automatic</Text></View>
+     <View style={s.settingsDetail}><Text style={s.label}>CURRENCY</Text><Text style={s.settingsValue}>Nigerian Naira (NGN) · ₦</Text></View>
+     <View style={s.settingsDetail}><Text style={s.label}>LANGUAGE</Text><Text style={s.settingsValue}>Device language</Text></View>
+     <View style={s.settingsInfo}><Text style={s.settingsRowSub}>Country and base currency are automatically selected. Language follows your device settings. No manual currency selector is required.</Text></View>
+     <View style={s.settingsDetail}><Text style={s.label}>APP VERSION</Text><Text style={s.settingsValue}>NaijaRide 0.1.1</Text></View>
+   </>}
+ </View>;
+ return <View style={s.panel}>
+   <Text style={s.panelTitle}>Settings</Text>
+   <View style={s.settingsIdentity}><View style={s.avatar}><Text style={s.avatarText}>{user.fullName.slice(0,1).toUpperCase()}</Text></View><View style={{flex:1}}><Text style={s.profileName}>{user.fullName}</Text><Text style={s.settingsRowSub}>{user.phone}</Text><Text style={s.settingsRole}>{user.role==="customer"?"PASSENGER":user.role==="driver"?"DRIVER PARTNER":"HAULAGE PARTNER"} · {user.accountStatus.replace(/_/g," ").toUpperCase()}</Text></View></View>
+   <Text style={s.settingsGroup}>ACCOUNT</Text>
+   {row("Personal information","Name, phone number and account status",()=>onOpen("account"))}
+   {user.role!=="customer" ? row("Vehicle & documents","Manage your registered vehicles and verification files",onPartner) : null}
+   <Text style={s.settingsGroup}>SAFETY</Text>
+   {row("Safety centre","Emergency assistance and trip location sharing",()=>onOpen("safety"))}
+   <Text style={s.settingsGroup}>PREFERENCES</Text>
+   {row("App preferences","Country, currency and language",()=>onOpen("preferences"))}
+   <Pressable onPress={onSignOut} style={s.signOutRow}><Text style={s.signOutText}>Sign out</Text></Pressable>
+ </View>;
+}
+
 function LocationField({label,value,onChange,placeholder}:{label:string;value:string;onChange:(v:string)=>void;placeholder:string}) {
  const [results,setResults]=useState<Array<{lat:number;lon:number;display_name:string}>>([]); const [open,setOpen]=useState(false); const [loading,setLoading]=useState(false); const [selected,setSelected]=useState("");
  useEffect(()=>{const q=value.trim();if(q.length<3){setResults([]);setOpen(false);return;}let active=true;const timer=setTimeout(async()=>{setLoading(true);try{const r=await api<{results:Array<{lat:number;lon:number;display_name:string}>}>("/v1/locations/search?q="+encodeURIComponent(q));if(active){setResults(r.results);setOpen(true);}}catch{if(active){setResults([]);setOpen(false);}}finally{if(active)setLoading(false);}},450);return()=>{active=false;clearTimeout(timer);};},[value]);
@@ -503,5 +543,12 @@ const s=StyleSheet.create({
  status:{flexDirection:"row",alignItems:"center",gap:8,marginBottom:10},dot:{width:7,height:7,borderRadius:4,backgroundColor:"#a8e66b"},statusText:{fontSize:10,color:"#a8e66b",letterSpacing:1,fontWeight:"800"},
  tracking:{padding:12,borderRadius:11,backgroundColor:"#0b2635",borderWidth:1,borderColor:"#315b4c",marginBottom:10},trackingTitle:{fontSize:9,color:"#a8e66b",fontWeight:"900",letterSpacing:1.1,marginBottom:6},trackingCoords:{fontSize:13,color:"#fff",fontWeight:"800"},trackingMeta:{fontSize:11,color:"#a9b8ca",lineHeight:17,marginTop:5},locationStatus:{flexDirection:"row",alignItems:"center",gap:8,marginBottom:10},
  job:{padding:13,borderRadius:12,backgroundColor:"#0a1b2c",borderWidth:1,borderColor:"#28435d",marginBottom:9},jobTitle:{color:"#fff",fontSize:13,fontWeight:"800",textTransform:"capitalize",marginBottom:8},jobLine:{color:"#b4c2d1",fontSize:12,marginBottom:4},jobRef:{color:"#8da0b6",fontSize:9,marginTop:7,letterSpacing:1},quoteCard:{padding:14,backgroundColor:"#0b2635",borderWidth:1,borderColor:"#315b4c",borderRadius:12,marginTop:14},quoteLabel:{fontSize:9,color:"#a8e66b",fontWeight:"900",letterSpacing:1.2},quoteAmount:{fontSize:27,color:"#fff",fontWeight:"900",marginVertical:5},quoteMeta:{fontSize:11,color:"#a9b8ca",lineHeight:17,marginTop:3},vehicle:{color:"#d2e2cf",fontSize:12,paddingVertical:8},vehicleCard:{padding:12,backgroundColor:"#0a1b2c",borderRadius:12,borderWidth:1,borderColor:"#28435d",marginTop:10},documentRow:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",gap:8,paddingVertical:10,borderTopWidth:1,borderTopColor:"#203a53"},documentInfo:{flex:1},documentTitle:{fontSize:12,color:"#fff",fontWeight:"700"},documentMeta:{fontSize:10,color:"#8da0b6",marginTop:3},documentAction:{fontSize:11,color:"#a8e66b",fontWeight:"900"},profileName:{fontSize:18,fontWeight:"800",color:"#fff",marginBottom:6},
+ settingsIdentity:{flexDirection:"row",alignItems:"center",gap:13,padding:14,backgroundColor:"#0a1b2c",borderRadius:13,marginBottom:14},
+ settingsRole:{fontSize:9,color:"#a8e66b",fontWeight:"900",letterSpacing:1,marginTop:5},
+ settingsGroup:{fontSize:9,color:"#a8e66b",fontWeight:"900",letterSpacing:1.5,marginTop:18,marginBottom:7},
+ settingsRow:{minHeight:66,flexDirection:"row",alignItems:"center",justifyContent:"space-between",paddingVertical:12,borderBottomWidth:1,borderBottomColor:"#203a53"},
+ settingsRowText:{flex:1,paddingRight:12},settingsRowTitle:{fontSize:13,color:"#f4f7fb",fontWeight:"800"},settingsRowSub:{fontSize:11,color:"#8fa2b8",lineHeight:17,marginTop:4},settingsArrow:{fontSize:25,color:"#8fa2b8",paddingHorizontal:6},
+ settingsBack:{alignSelf:"flex-start",paddingVertical:4,marginBottom:12},settingsDetail:{paddingVertical:13,borderBottomWidth:1,borderBottomColor:"#203a53"},settingsValue:{fontSize:14,color:"#f4f7fb",fontWeight:"700",textTransform:"capitalize"},
+ settingsInfo:{padding:13,backgroundColor:"#0a1b2c",borderRadius:11,marginTop:12},signOutRow:{marginTop:22,padding:15,borderRadius:11,borderWidth:1,borderColor:"#713b48",alignItems:"center"},signOutText:{color:"#ff9ba8",fontWeight:"900",fontSize:13},
  tabbar:{height:64,backgroundColor:"#0c2034",borderTopWidth:1,borderTopColor:"#203a53",flexDirection:"row",alignItems:"center",justifyContent:"space-around"},tab:{flex:1,alignItems:"center",padding:12},tabText:{color:"#8294a8",fontSize:12,fontWeight:"700"},tabActive:{color:"#a8e66b"},link:{color:"#a8e66b",fontSize:12,fontWeight:"700",marginTop:14}
 });
