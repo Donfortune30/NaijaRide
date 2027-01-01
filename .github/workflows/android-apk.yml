@@ -56,6 +56,12 @@ jobs:
           EXPO_PUBLIC_NAIJARIDE_DEV_AUTH_BYPASS: "true"
         run: npx expo prebuild --platform android --clean --no-install
 
+      - name: Report Android signing certificate SHA-1
+        working-directory: apps/mobile/android
+        run: |
+          ./gradlew --no-daemon :app:signingReport | tee /tmp/naijaride-signing-report.txt
+          grep -E "Variant:|SHA1:" /tmp/naijaride-signing-report.txt >> "$GITHUB_STEP_SUMMARY"
+
       - name: Build bundled Android APK
         working-directory: apps/mobile/android
         env:
