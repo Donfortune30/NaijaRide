@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   build-android-apk:
-    name: Build installable Android test APK
+    name: Build installable Android development APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -50,7 +50,8 @@ jobs:
         working-directory: apps/mobile
         env:
           EXPO_PUBLIC_NAIJARIDE_API_URL: https://naijaride-api.onrender.com
-          EXPO_PUBLIC_NAIJARIDE_DEV_AUTH_BYPASS: "false"
+          # This workflow creates a development/test APK only. Production builds must keep OTP enabled.
+          EXPO_PUBLIC_NAIJARIDE_DEV_AUTH_BYPASS: "true"
         run: npx expo prebuild --platform android --clean --no-install
 
       - name: Build debug APK
