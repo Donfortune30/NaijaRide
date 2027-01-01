@@ -72,9 +72,12 @@ router.get("/available", requireRoles("driver", "haulier"), async (req, res, nex
     const result = await pool.query(
       `SELECT id,service_type,status,pickup_label,destination_label,pickup_lat,pickup_lng,
               destination_lat,destination_lng,vehicle_category,scheduled_at,created_at
-       FROM service_requests WHERE service_type=$1 AND status='requested'
-       ORDER BY scheduled_at NULLS FIRST,created_at ASC LIMIT 50`,
-      [service]
+       FROM service_requests
+       WHERE service_type=$1
+         AND (status='requested' OR (assigned_driver_id=$2 AND status IN ('driver_assigned','arriving','in_progress')))
+       ORDER BY CASE WHEN assigned_driver_id=$2 THEN 0 ELSE 1 END,
+                scheduled_at NULLS FIRST,created_at ASC LIMIT 50`,
+      [service, req.authUser.id]
     );
     return res.json({ requests: result.rows });
   } catch (error) {
