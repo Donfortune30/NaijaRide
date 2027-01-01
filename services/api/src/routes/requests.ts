@@ -299,7 +299,7 @@ router.get("/", requireRoles("customer", "admin", "support"), async (req, res, n
     const operations = ["admin", "support"].includes(req.authUser.role);
     const result = operations
       ? await pool.query("SELECT id,service_type,status,pickup_label,destination_label,estimated_fare_kobo,currency,scheduled_at,created_at FROM service_requests ORDER BY created_at DESC LIMIT 100")
-      : await pool.query("SELECT id,service_type,status,pickup_label,destination_label,scheduled_at,created_at FROM service_requests WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 100", [req.authUser.id]);
+      : await pool.query("SELECT id,service_type,status,pickup_label,destination_label,estimated_fare_kobo,currency,scheduled_at,created_at FROM service_requests WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 100", [req.authUser.id]);
     return res.json({ requests: result.rows });
   } catch (error) {
     return next(error);
