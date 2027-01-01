@@ -27,6 +27,42 @@ router.post("/auth/otp/request",async(req,res,next)=>{
   return res.status(202).json({message:"If this number belongs to an active operations account, a code will be sent.",expiresInSeconds:300});
  }catch(error){return next(error);}
 });
+router.get("/vehicles",requireRoles("admin","support"),async(req,res,next)=>{
+ if(!pool)return res.status(503).json({error:"Operations database unavailable"});
+ const status=typeof req.query.status==="string"?req.query.status:"pending";
+ if(!["pending","approved","rejected","all"].includes(status))return res.status(400).json({error:"Invalid vehicle review status"});
+ try{
+  const result=await pool.query(
+   `SELECT v.id,v.owner_id,v.category,v.registration_number,v.capacity_kg,v.make,v.model,v.colour,v.manufacture_year,
+           v.driver_license_number,v.insurance_policy_number,v.verification_status,v.review_note,v.submitted_at,
+           u.full_name,u.phone_e164,u.role
+    FROM vehicles v JOIN users u ON u.id=v.owner_id
+    WHERE ($1='all' OR v.verification_status=$1)
+    ORDER BY v.submitted_at ASC LIMIT 100`,[status]);
+  return res.json({vehicles:result.rows});
+ }catch(error){return next(error);}
+});
+router.patch("/vehicles/:id/review",requireRoles("admin"),async(req,res,next)=>{
+ const parsed=z.object({decision:z.enum(["approved","rejected"]),note:z.string().trim().max(500).optional()}).safeParse(req.body);
+ if(!parsed.success)return res.status(400).json({error:"Invalid review decision"});
+ if(!pool||!req.authUser)return res.status(503).json({error:"Operations database unavailable"});
+ const client=await pool.connect();
+ try{
+  await client.query("BEGIN");
+  const found=await client.query("SELECT id,owner_id,verification_status FROM vehicles WHERE id=$1 FOR UPDATE",[req.params.id]);
+  if(!found.rowCount){await client.query("ROLLBACK");return res.status(404).json({error:"Vehicle not found"});}
+  if(found.rows[0].verification_status!=="pending"){await client.query("ROLLBACK");return res.status(409).json({error:"This vehicle has already been reviewed"});}
+  const updated=await client.query(
+   "UPDATE vehicles SET verification_status=$1,review_note=$2,reviewed_at=now(),reviewed_by=$3 WHERE id=$4 RETURNING id,verification_status,review_note,reviewed_at",
+   [parsed.data.decision,parsed.data.note??null,req.authUser.id,req.params.id]);
+  if(parsed.data.decision==="approved"){
+   await client.query("UPDATE users SET account_status='active',updated_at=now() WHERE id=$1 AND role IN ('driver','haulier')",[found.rows[0].owner_id]);
+  }
+  await client.query("COMMIT");
+  return res.json({vehicle:updated.rows[0],accountActivated:parsed.data.decision==="approved"});
+ }catch(error){await client.query("ROLLBACK");return next(error);}
+ finally{client.release();}
+});
 router.get("/overview",requireRoles("admin","support"),async(req,res,next)=>{
  if(!pool)return res.status(503).json({error:"Operations database unavailable"});
  try{
