@@ -4,6 +4,9 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Location from "expo-location";
 import * as DocumentPicker from "expo-document-picker";
 import { Linking } from "react-native";
+import MapView, { Marker, Polyline, PROVIDER_GOOGLE, Region } from "react-native-maps";
+
+const GOOGLE_MAPS_ENABLED = process.env.EXPO_PUBLIC_GOOGLE_MAPS_ENABLED === "true";
 
 const API = (process.env.EXPO_PUBLIC_NAIJARIDE_API_URL || "https://naijaride-api.onrender.com").replace(/\/$/, "");
 const DEV_BYPASS = process.env.EXPO_PUBLIC_NAIJARIDE_DEV_AUTH_BYPASS === "true";
@@ -71,6 +74,9 @@ export default function App() {
   const [message, setMessage] = useState("");
   const [liveLocations, setLiveLocations] = useState<Record<string, LiveLocation | null>>({});
   const [locationSharing, setLocationSharing] = useState(false);
+  const [mapPickup, setMapPickup] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [mapDestination, setMapDestination] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [mapCurrent, setMapCurrent] = useState<{ latitude: number; longitude: number } | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -229,6 +235,8 @@ export default function App() {
     const to = await geocode(destination.trim());
     const key = currentRouteKey();
     const route = { key, pickupLat: from.lat, pickupLng: from.lng, destinationLat: to.lat, destinationLng: to.lng };
+    setMapPickup({ latitude: from.lat, longitude: from.lng });
+    setMapDestination({ latitude: to.lat, longitude: to.lng });
     try {
       const result = await api<{ quote: FareQuote }>("/v1/pricing/quote", {
         token,
@@ -250,6 +258,24 @@ export default function App() {
       throw error;
     }
   }
+  async function useCurrentLocation() {
+    setBusy(true);
+    try {
+      const permission = await Location.requestForegroundPermissionsAsync();
+      if (!permission.granted) throw new Error("Allow location access to use your current pickup point.");
+      const position = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      const point = { latitude: position.coords.latitude, longitude: position.coords.longitude };
+      setMapCurrent(point); setMapPickup(point);
+      const addresses = await Location.reverseGeocodeAsync(point);
+      const address = addresses[0];
+      const label = address ? [address.name, address.street, address.district, address.city, address.region].filter(Boolean).join(", ") : "";
+      if (label) setPickup(label);
+      setFareQuote(null); setQuotedRoute(null);
+      setMessage(label ? "Current location added as your pickup." : "Current location pinned. Add a nearby landmark to identify the pickup.");
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Could not determine your current location."); }
+    finally { setBusy(false); }
+  }
+
   async function createRequest() {
     if (!user) { setMessage("Sign in to request a ride or haulage."); return; }
     if (user.role !== "customer") { setMessage("Only passenger accounts can create requests."); return; }
@@ -408,6 +434,12 @@ export default function App() {
           <View style={s.status}><View style={s.dot}/><Text style={s.statusText}>{user.role.toUpperCase()} · {user.accountStatus.replace("_"," ").toUpperCase()}</Text></View>
           {user.role === "customer" ? screen === "activity" ? <View style={s.panel}><Text style={s.panelTitle}>Your requests</Text>{history.length ? history.map(item=><View key={item.id}><JobCard job={item}/>{["driver_assigned","arriving","in_progress"].includes(item.status) && <><TrackingCard location={liveLocations[item.id] ?? null} onOpenMap={loc => { if (loc) void Linking.openURL("https://www.google.com/maps/search/?api=1&query=" + loc.latitude + "," + loc.longitude); }}/><Pressable disabled={busy} onPress={()=>sendSOS(item)} style={{backgroundColor:"#8d2635",padding:13,borderRadius:10,marginTop:8,alignItems:"center"}}><Text style={{color:"#fff",fontWeight:"800"}}>{busy?"PLEASE WAIT…":"SOS · EMERGENCY ASSISTANCE"}</Text></Pressable></>}</View>) : <Text style={s.sub}>Your ride and haulage history will appear here.</Text>}<Primary title="Refresh" onPress={loadData}/></View> : screen === "profile" ? <SettingsPanel user={user} section={settingsSection} onOpen={setSettingsSection} onSignOut={signOut} onPartner={()=>setScreen("partner")}/> : <View style={s.panel}>
             <Text style={s.panelTitle}>Where are you going?</Text>
+            <MapPanel pickup={mapPickup} destination={mapDestination} current={mapCurrent} onUseCurrentLocation={useCurrentLocation} onOpenMaps={() => {
+              const origin = mapPickup ? `${mapPickup.latitude},${mapPickup.longitude}` : "";
+              const dest = mapDestination ? `${mapDestination.latitude},${mapDestination.longitude}` : "";
+              const query = dest ? `https://www.google.com/maps/dir/?api=1${origin ? `&origin=${origin}` : ""}&destination=${dest}` : "https://www.google.com/maps";
+              void Linking.openURL(query).catch(() => setMessage("Could not open Google Maps on this device."));
+            }} />
             <View style={s.roleRow}><Choice active={mode==="ride"} onPress={()=>{setMode("ride");setFareQuote(null);setQuotedRoute(null);}}>Ride</Choice><Choice active={mode==="haul"} onPress={()=>{setMode("haul");setFareQuote(null);setQuotedRoute(null);}}>Send a load</Choice></View>
             <LocationField label="PICKUP LOCATION" value={pickup} onChange={v=>{setPickup(v);setFareQuote(null);setQuotedRoute(null);}} placeholder="Search pickup area, street or landmark" />
             <LocationField label="DESTINATION" value={destination} onChange={v=>{setDestination(v);setFareQuote(null);setQuotedRoute(null);}} placeholder="Search destination or nearby landmark" />
@@ -454,6 +486,24 @@ export default function App() {
       <Tab title="Settings" active={screen==="profile"} onPress={()=>{setSettingsSection("home");setScreen("profile");}}/>
     </View>}
   </SafeAreaView>;
+}
+
+function MapPanel({pickup,destination,current,onUseCurrentLocation,onOpenMaps}:{pickup:{latitude:number;longitude:number}|null;destination:{latitude:number;longitude:number}|null;current:{latitude:number;longitude:number}|null;onUseCurrentLocation:()=>void;onOpenMaps:()=>void}) {
+  const points = [pickup, destination].filter((point): point is {latitude:number;longitude:number} => Boolean(point));
+  const center = points.length === 2 ? {latitude:(points[0].latitude+points[1].latitude)/2,longitude:(points[0].longitude+points[1].longitude)/2} : points[0] || current || {latitude:9.082,longitude:8.6753};
+  const latitudeDelta = points.length === 2 ? Math.max(0.025,Math.abs(points[0].latitude-points[1].latitude)*1.8) : 0.12;
+  const longitudeDelta = points.length === 2 ? Math.max(0.025,Math.abs(points[0].longitude-points[1].longitude)*1.8) : 0.12;
+  const region: Region = {...center,latitudeDelta,longitudeDelta};
+  return <View style={s.mapPanel}>
+    {GOOGLE_MAPS_ENABLED ? <MapView provider={PROVIDER_GOOGLE} style={s.map} region={region} showsCompass showsScale toolbarEnabled>
+      {pickup && <Marker coordinate={pickup} title="Pickup location" pinColor="#20a45a" />}
+      {destination && <Marker coordinate={destination} title="Destination" pinColor="#df4858" />}
+      {current && <Marker coordinate={current} title="Your current location" pinColor="#2878d0" />}
+      {pickup && destination && <Polyline coordinates={[pickup,destination]} strokeColor="#1685e8" strokeWidth={5} />}
+    </MapView> : <View style={s.mapFallback}><Text style={s.mapFallbackTitle}>Google Maps setup required</Text><Text style={s.mapFallbackText}>The map screen is integrated. Add a restricted Google Maps API key to the Android build to display live Google map tiles.</Text><Pressable onPress={onOpenMaps}><Text style={s.link}>Open Google Maps ↗</Text></Pressable></View>}
+    <View style={s.mapActions}><Pressable onPress={onUseCurrentLocation} style={s.mapAction}><Text style={s.mapActionText}>◎  Use my location</Text></Pressable><Pressable onPress={onOpenMaps} style={s.mapAction}><Text style={s.mapActionText}>Open Maps ↗</Text></Pressable></View>
+    {pickup && destination ? <Text style={s.mapCaption}>Pickup and destination are pinned. Route preview is indicative; follow live navigation for road conditions.</Text> : <Text style={s.mapCaption}>Select your pickup and destination to preview both points on the map.</Text>}
+  </View>;
 }
 
 function SettingsPanel({user,section,onOpen,onSignOut,onPartner}:{user:User;section:"home"|"account"|"safety"|"preferences";onOpen:(section:"home"|"account"|"safety"|"preferences")=>void;onSignOut:()=>void;onPartner:()=>void}) {
@@ -543,6 +593,7 @@ const s=StyleSheet.create({
  status:{flexDirection:"row",alignItems:"center",gap:8,marginBottom:10},dot:{width:7,height:7,borderRadius:4,backgroundColor:"#a8e66b"},statusText:{fontSize:10,color:"#a8e66b",letterSpacing:1,fontWeight:"800"},
  tracking:{padding:12,borderRadius:11,backgroundColor:"#0b2635",borderWidth:1,borderColor:"#315b4c",marginBottom:10},trackingTitle:{fontSize:9,color:"#a8e66b",fontWeight:"900",letterSpacing:1.1,marginBottom:6},trackingCoords:{fontSize:13,color:"#fff",fontWeight:"800"},trackingMeta:{fontSize:11,color:"#a9b8ca",lineHeight:17,marginTop:5},locationStatus:{flexDirection:"row",alignItems:"center",gap:8,marginBottom:10},
  job:{padding:13,borderRadius:12,backgroundColor:"#0a1b2c",borderWidth:1,borderColor:"#28435d",marginBottom:9},jobTitle:{color:"#fff",fontSize:13,fontWeight:"800",textTransform:"capitalize",marginBottom:8},jobLine:{color:"#b4c2d1",fontSize:12,marginBottom:4},jobRef:{color:"#8da0b6",fontSize:9,marginTop:7,letterSpacing:1},quoteCard:{padding:14,backgroundColor:"#0b2635",borderWidth:1,borderColor:"#315b4c",borderRadius:12,marginTop:14},quoteLabel:{fontSize:9,color:"#a8e66b",fontWeight:"900",letterSpacing:1.2},quoteAmount:{fontSize:27,color:"#fff",fontWeight:"900",marginVertical:5},quoteMeta:{fontSize:11,color:"#a9b8ca",lineHeight:17,marginTop:3},vehicle:{color:"#d2e2cf",fontSize:12,paddingVertical:8},vehicleCard:{padding:12,backgroundColor:"#0a1b2c",borderRadius:12,borderWidth:1,borderColor:"#28435d",marginTop:10},documentRow:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",gap:8,paddingVertical:10,borderTopWidth:1,borderTopColor:"#203a53"},documentInfo:{flex:1},documentTitle:{fontSize:12,color:"#fff",fontWeight:"700"},documentMeta:{fontSize:10,color:"#8da0b6",marginTop:3},documentAction:{fontSize:11,color:"#a8e66b",fontWeight:"900"},profileName:{fontSize:18,fontWeight:"800",color:"#fff",marginBottom:6},
+ mapPanel:{marginBottom:16,borderRadius:14,overflow:"hidden",backgroundColor:"#091a2b",borderWidth:1,borderColor:"#29435c"},map:{height:220,width:"100%"},mapFallback:{height:190,alignItems:"center",justifyContent:"center",padding:18,backgroundColor:"#0b2033"},mapFallbackTitle:{fontSize:14,color:"#fff",fontWeight:"900",marginBottom:8},mapFallbackText:{fontSize:11,color:"#a9b8ca",lineHeight:17,textAlign:"center",marginBottom:8},mapActions:{flexDirection:"row",justifyContent:"space-between",gap:8,paddingHorizontal:10,paddingTop:9},mapAction:{paddingVertical:8,paddingHorizontal:10,backgroundColor:"#17334a",borderRadius:9},mapActionText:{fontSize:11,color:"#dce8f5",fontWeight:"800"},mapCaption:{fontSize:10,color:"#8fa2b8",lineHeight:15,padding:10},
  settingsIdentity:{flexDirection:"row",alignItems:"center",gap:13,padding:14,backgroundColor:"#0a1b2c",borderRadius:13,marginBottom:14},
  settingsRole:{fontSize:9,color:"#a8e66b",fontWeight:"900",letterSpacing:1,marginTop:5},
  settingsGroup:{fontSize:9,color:"#a8e66b",fontWeight:"900",letterSpacing:1.5,marginTop:18,marginBottom:7},
