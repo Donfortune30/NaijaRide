@@ -8,7 +8,7 @@ type ServiceRequest = {
   id: string; service_type: Mode; status: string; pickup_label: string; destination_label: string;
   vehicle_category?: string | null; scheduled_at?: string | null; created_at?: string;
 };
-type GeoPoint = { lat: number; lon: number; display_name: string };
+type GeoPoint = { lat: number; lon: number; display_name: string };\ntype Vehicle = { id:string; category:string; registration_number:string; make:string; model:string; colour:string; manufacture_year:number; verification_status:string; review_note?:string|null };
 
 async function api<T>(path: string, options: { method?: string; body?: unknown; token?: string } = {}): Promise<T> {
   const response = await fetch(`${API}${path}`, {
@@ -58,7 +58,7 @@ function App() {
   const [vehicle, setVehicle] = useState("Standard car");
   const [requests, setRequests] = useState<ServiceRequest[]>([]);
   const [jobs, setJobs] = useState<ServiceRequest[]>([]);
-  const [panelBusy, setPanelBusy] = useState(false);
+  const [panelBusy, setPanelBusy] = useState(false);\n  const [vehicles,setVehicles]=useState<Vehicle[]>([]);\n  const [vehicleForm,setVehicleForm]=useState({category:"sedan",registrationNumber:"",make:"",model:"",colour:"",manufactureYear:String(new Date().getFullYear()),capacityKg:"",driverLicenseNumber:"",insurancePolicyNumber:""});
 
   const loadCustomerRequests = useCallback(async () => {
     if (!token || user?.role !== "customer") return;
@@ -68,6 +68,11 @@ function App() {
     } catch (e) { setError(e instanceof Error ? e.message : "Could not load your trips."); }
   }, [token, user?.role]);
 
+  const loadVehicles = useCallback(async () => {
+    if(!token||!user||(user.role!=="driver"&&user.role!=="haulier"))return;
+    try{const result=await api<{vehicles:Vehicle[]}>("/v1/vehicles/me",{token});setVehicles(result.vehicles);}
+    catch(e){setError(e instanceof Error?e.message:"Could not load your vehicle details.");}
+  },[token,user]);
   const loadJobs = useCallback(async () => {
     if (!token || !user || (user.role !== "driver" && user.role !== "haulier")) return;
     setPanelBusy(true);
@@ -82,7 +87,7 @@ function App() {
   }, [token, user]);
 
   useEffect(() => { void loadCustomerRequests(); }, [loadCustomerRequests]);
-  useEffect(() => { void loadJobs(); }, [loadJobs]);
+  useEffect(() => { void loadJobs(); }, [loadJobs]);\n  useEffect(() => { void loadVehicles(); }, [loadVehicles]);
 
   async function requestCode(event: FormEvent) {
     event.preventDefault(); setError(""); setNotice("");
@@ -146,6 +151,15 @@ function App() {
       setPickup(""); setDestination(""); await loadCustomerRequests();
     } catch (e) { setError(e instanceof Error ? e.message : "Unable to create your request."); setNotice(""); }
     finally { setBusy(false); }
+  }
+
+  async function submitVehicle(event:FormEvent){
+    event.preventDefault();if(!token)return;setBusy(true);setError("");setNotice("");
+    try{
+      await api("/v1/vehicles",{token,body:{category:vehicleForm.category,registrationNumber:vehicleForm.registrationNumber,make:vehicleForm.make,model:vehicleForm.model,colour:vehicleForm.colour,manufactureYear:Number(vehicleForm.manufactureYear),...(vehicleForm.capacityKg?{capacityKg:Number(vehicleForm.capacityKg)}:{}),...(vehicleForm.driverLicenseNumber?{driverLicenseNumber:vehicleForm.driverLicenseNumber}:{}),...(vehicleForm.insurancePolicyNumber?{insurancePolicyNumber:vehicleForm.insurancePolicyNumber}:{})}});
+      setNotice("Vehicle submitted for operations review. Job access unlocks after approval.");await loadVehicles();
+    }catch(e){setError(e instanceof Error?e.message:"Could not submit vehicle details.");}
+    finally{setBusy(false);}
   }
 
   async function acceptJob(id: string) {
@@ -222,6 +236,24 @@ function App() {
         {panelBusy && <p className="empty-requests">Loading requests…</p>}
         {!panelBusy && jobs.length === 0 && <p className="empty-requests">No available requests right now. An approved vehicle is required to receive jobs.</p>}
         <div className="request-list">{jobs.map(item=><article className="request-row" key={item.id}><div><strong>{item.pickup_label}</strong><span>To {item.destination_label}</span><small>{item.vehicle_category || item.service_type} · Ref {item.id.slice(0,8).toUpperCase()}</small></div><div className="partner-actions"><span className={`status-pill status-${item.status}`}>{item.status.replace(/_/g," ")}</span>{item.status === "requested" ? <button className="button button-small" disabled={panelBusy} onClick={()=>void acceptJob(item.id)}>Accept job</button> : item.status === "driver_assigned" ? <button className="button button-small" disabled={panelBusy} onClick={()=>void updateJob(item.id,"arriving")}>I'm arriving</button> : item.status === "arriving" ? <button className="button button-small" disabled={panelBusy} onClick={()=>void updateJob(item.id,"in_progress")}>Start trip</button> : item.status === "in_progress" ? <button className="button button-small" disabled={panelBusy} onClick={()=>void updateJob(item.id,"completed")}>Complete</button> : null}</div></article>)}</div>
+      </section>}
+
+      {user && (user.role === "driver" || user.role === "haulier") && <section className="activity-section">
+        <div className="activity-heading"><div><span className="mini-label">PARTNER VERIFICATION</span><h2>Your vehicle onboarding</h2></div><button className="refresh-button" onClick={()=>void loadVehicles()}>Refresh ↻</button></div>
+        <p className="empty-requests">Submit your vehicle details for operations review. Your partner account becomes active after an administrator approves a vehicle. Keep your original licence and insurance documents available for verification.</p>
+        {vehicles.map(v=><article className="request-row" key={v.id}><div><strong>{v.make} {v.model} · {v.registration_number}</strong><span>{v.category} · {v.colour} · {v.manufacture_year}</span>{v.review_note&&<small>Review note: {v.review_note}</small>}</div><span className={`status-pill status-${v.verification_status}`}>{v.verification_status}</span></article>)}
+        <form className="vehicle-form" onSubmit={submitVehicle}>
+          <label>VEHICLE TYPE<select value={vehicleForm.category} onChange={e=>setVehicleForm({...vehicleForm,category:e.target.value})}><option value="motorcycle">Motorcycle / dispatch</option><option value="sedan">Sedan</option><option value="suv">SUV</option><option value="minibus">Minibus</option><option value="van">Van</option><option value="pickup">Pickup</option><option value="truck">Truck</option><option value="flatbed">Flatbed</option><option value="tipper">Tipper</option><option value="tanker">Tanker</option></select></label>
+          <label>REGISTRATION NUMBER<input required value={vehicleForm.registrationNumber} onChange={e=>setVehicleForm({...vehicleForm,registrationNumber:e.target.value})} placeholder="e.g. ABC-123XY"/></label>
+          <label>MAKE<input required value={vehicleForm.make} onChange={e=>setVehicleForm({...vehicleForm,make:e.target.value})} placeholder="Toyota"/></label>
+          <label>MODEL<input required value={vehicleForm.model} onChange={e=>setVehicleForm({...vehicleForm,model:e.target.value})} placeholder="Corolla"/></label>
+          <label>COLOUR<input required value={vehicleForm.colour} onChange={e=>setVehicleForm({...vehicleForm,colour:e.target.value})} placeholder="White"/></label>
+          <label>YEAR<input required type="number" min="1980" max={new Date().getFullYear()+1} value={vehicleForm.manufactureYear} onChange={e=>setVehicleForm({...vehicleForm,manufactureYear:e.target.value})}/></label>
+          <label>LOAD CAPACITY (KG, OPTIONAL)<input type="number" min="1" value={vehicleForm.capacityKg} onChange={e=>setVehicleForm({...vehicleForm,capacityKg:e.target.value})} placeholder="e.g. 1500"/></label>
+          <label>DRIVER'S LICENCE NUMBER (OPTIONAL)<input value={vehicleForm.driverLicenseNumber} onChange={e=>setVehicleForm({...vehicleForm,driverLicenseNumber:e.target.value})}/></label>
+          <label>INSURANCE POLICY NUMBER (OPTIONAL)<input value={vehicleForm.insurancePolicyNumber} onChange={e=>setVehicleForm({...vehicleForm,insurancePolicyNumber:e.target.value})}/></label>
+          <button className="button button-wide" disabled={busy}>{busy?"Submitting…":"Submit vehicle for approval"} →</button>
+        </form>
       </section>}
 
       <section className="trust-strip" id="safety"><div><strong>01</strong><span>Designed around<br/>Nigerian cities</span></div><div><strong>02</strong><span>Ride and haulage<br/>in one platform</span></div><div><strong>03</strong><span>Safety-first<br/>journey experience</span></div><div><strong>04</strong><span>Transparent<br/>trip information</span></div></section>
