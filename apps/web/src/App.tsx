@@ -1,6 +1,7 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 
 const API = (import.meta.env.VITE_API_URL || "https://naijaride-api.onrender.com").replace(/\/$/, "");
+const DEV_AUTH_BYPASS = import.meta.env.VITE_NAIJARIDE_DEV_AUTH_BYPASS === "true";
 type Role = "customer" | "driver" | "haulier";
 type User = { id?: string; fullName: string; phone: string; role: Role; accountStatus: string };
 type Mode = "ride" | "haul";
@@ -103,7 +104,7 @@ function App() {
     if (!/^\+234[789]\d{9}$/.test(normalized)) { setError("Enter a valid Nigerian mobile number, e.g. +2348012345678."); return; }
     setBusy(true);
     try {
-      if (import.meta.env.DEV) {
+      if (DEV_AUTH_BYPASS) {
         const result = await api<{accessToken:string;user:User}>("/v1/auth/dev/session", { body: { phone: normalized, fullName: fullName.trim(), role } });
         localStorage.setItem("naijaride_token", result.accessToken);
         localStorage.setItem("naijaride_user", JSON.stringify(result.user));
@@ -280,22 +281,22 @@ function App() {
     {authOpen && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setAuthOpen(false);}}><section className="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title">
       <button className="modal-close" onClick={()=>setAuthOpen(false)} aria-label="Close">×</button>
       <a className="brand modal-brand" href="#"><span className="brand-mark">N</span><span>Naija<span className="brand-accent">Ride</span></span></a>
-      <span className="mini-label">{step === "details" ? (import.meta.env.DEV ? "DEVELOPMENT ACCESS · OTP DISABLED" : "GET STARTED WITH NAIJARIDE") : "PHONE VERIFICATION"}</span>
+      <span className="mini-label">{step === "details" ? (DEV_AUTH_BYPASS ? "DEVELOPMENT ACCESS · OTP DISABLED" : "GET STARTED WITH NAIJARIDE") : "PHONE VERIFICATION"}</span>
       <h2 id="auth-title">{step === "details" ? "Your journey starts here." : "Enter your code."}</h2>
-      <p>{step === "details" ? (import.meta.env.DEV ? "Development mode: continue without SMS verification. This shortcut is disabled in production." : "Create your account with your Nigerian phone number.") : `We sent a 6-digit code to ${phone}. It expires in 5 minutes.`}</p>
+      <p>{step === "details" ? (DEV_AUTH_BYPASS ? "Development mode: create your account without an SMS code. Phone verification is temporarily disabled." : "Create your account with your Nigerian phone number.") : `We sent a 6-digit code to ${phone}. It expires in 5 minutes.`}</p>
       {error && <div className="form-error" role="alert">{error}</div>}
       {notice && <div className="form-success" role="status">{notice}</div>}
       {step === "details" ? <form onSubmit={requestCode}>
         <label htmlFor="fullName">Full name</label><input id="fullName" value={fullName} onChange={e=>setFullName(e.target.value)} placeholder="Enter your full name" required minLength={2}/>
         <label htmlFor="phone">Mobile number</label><input id="phone" value={phone} onChange={e=>setPhone(e.target.value)} placeholder="+234 801 234 5678" inputMode="tel" required/>
         <label htmlFor="role">I want to join as</label><select id="role" value={role} onChange={e=>setRole(e.target.value as Role)}><option value="customer">Passenger / customer</option><option value="driver">Driver</option><option value="haulier">Haulier / logistics partner</option></select>
-        <button className="button button-wide" disabled={busy}>{busy ? "Creating session…" : import.meta.env.DEV ? "Continue without verification" : "Send verification code"} <span>→</span></button>
+        <button className="button button-wide" disabled={busy}>{busy ? "Creating session…" : DEV_AUTH_BYPASS ? "Create account without code" : "Send verification code"} <span>→</span></button>
       </form> : <form onSubmit={verifyCode}>
         <label htmlFor="otp">6-digit verification code</label><input id="otp" value={code} onChange={e=>setCode(e.target.value.replace(/\D/g,"").slice(0,6))} placeholder="000000" inputMode="numeric" autoComplete="one-time-code" required minLength={6} maxLength={6}/>
         <button className="button button-wide" disabled={busy || code.length!==6}>{busy ? "Verifying…" : "Verify and continue"} <span>→</span></button>
         <button type="button" className="resend-button" onClick={()=>{setStep("details");setCode("");setError("");setNotice("");}}>Change number / resend code</button>
       </form>}
-      <div className="auth-legal">By continuing, you agree to use NaijaRide responsibly. Your phone number is used for account verification.</div>
+      <div className="auth-legal">By continuing, you agree to use NaijaRide responsibly. Your phone number identifies your account; SMS verification is temporarily disabled for development.</div>
     </section></div>}
   </div>;
 }
