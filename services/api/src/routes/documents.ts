@@ -53,7 +53,7 @@ router.put("/:vehicleId/:documentType", async (req,res,next) => {
     const uploaded = await fetch(`${config.base}/storage/v1/object/${BUCKET}/${objectPath}`, {
       method:"POST",
       headers:headers(config.key,{"Content-Type":contentType,"x-upsert":"false"}),
-      body
+      body: new Uint8Array(body)
     });
     if (!uploaded.ok) {
       const detail = await uploaded.text();
