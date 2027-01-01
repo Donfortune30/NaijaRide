@@ -1,8 +1,56 @@
-import express from "express"; import cors from "cors"; import helmet from "helmet"; import requests from "./routes/requests"; import auth from "./routes/auth"; import admin from "./routes/admin";
-const app=express(); app.use(helmet()); app.use(cors({origin:process.env.CORS_ORIGIN?.split(",")??true})); app.use(express.json({limit:"1mb"}));
-app.get("/health",(_req,res)=>res.json({status:"ok",service:"naijaride-api",version:"0.4.0"}));
-app.use("/v1/auth",auth);
-app.use("/v1/admin",admin);
-app.use("/v1/requests",requests);
-app.use((err:unknown,_req:express.Request,res:express.Response,_next:express.NextFunction)=>{console.error("Unhandled API error",err);return res.status(500).json({error:"Internal server error"});});
-app.use((_req,res)=>res.status(404).json({error:"Not found"})); export {app};
+import express from "express";
+import cors from "cors";
+import helmet from "helmet";
+import requests from "./routes/requests";
+import auth from "./routes/auth";
+import admin from "./routes/admin";
+import { pool } from "./db";
+
+const app = express();
+app.use(helmet());
+app.use(cors({ origin: process.env.CORS_ORIGIN?.split(",") ?? true }));
+app.use(express.json({ limit: "1mb" }));
+
+// Liveness: confirms that the Node process is running.
+app.get("/health", (_req, res) =>
+  res.json({ status: "ok", service: "naijaride-api", version: "0.4.0" })
+);
+
+// Readiness: performs a read-only database round-trip without exposing credentials
+// or database error details to callers.
+app.get("/health/ready", async (_req, res) => {
+  if (!pool) {
+    return res.status(503).json({
+      status: "not_ready",
+      service: "naijaride-api",
+      database: "not_configured"
+    });
+  }
+
+  try {
+    await pool.query("SELECT 1");
+    return res.json({
+      status: "ready",
+      service: "naijaride-api",
+      database: "connected"
+    });
+  } catch (error) {
+    console.error("Database readiness check failed", error);
+    return res.status(503).json({
+      status: "not_ready",
+      service: "naijaride-api",
+      database: "unavailable"
+    });
+  }
+});
+
+app.use("/v1/auth", auth);
+app.use("/v1/admin", admin);
+app.use("/v1/requests", requests);
+app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  console.error("Unhandled API error", err);
+  return res.status(500).json({ error: "Internal server error" });
+});
+app.use((_req, res) => res.status(404).json({ error: "Not found" }));
+
+export { app };
