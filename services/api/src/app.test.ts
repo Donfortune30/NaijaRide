@@ -10,6 +10,19 @@ describe("API foundation",()=>{it("searches Nigerian locations through the API p
   expect(result.body.results[0]).toMatchObject({ lat: 4.8156, lon: 7.0498 });
   expect(fetch).toHaveBeenCalledTimes(1);
 });
+it("retries a missing location with Nigeria context", async () => {
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } }))
+    .mockResolvedValueOnce(new Response(JSON.stringify([
+      { lat: "4.8156", lon: "7.0498", display_name: "Rumuokoro, Port Harcourt, Rivers, Nigeria" }
+    ]), { status: 200, headers: { "Content-Type": "application/json" } }));
+  vi.stubGlobal("fetch", fetchMock);
+  const result = await request(app).get("/v1/locations/search?q=Rumuokoro%20Junction");
+  expect(result.status).toBe(200);
+  expect(result.body.results[0].display_name).toContain("Rumuokoro");
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(String(fetchMock.mock.calls[1][0])).toContain("Rumuokoro+Junction%2C+Nigeria");
+});
 it("rejects short location searches", async () => {
   const result = await request(app).get("/v1/locations/search?q=ab");
   expect(result.status).toBe(400);
