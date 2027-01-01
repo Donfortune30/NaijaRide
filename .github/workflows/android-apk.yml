@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   build-android-apk:
-    name: Build installable Android test APK
+    name: Build installable Android development APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -50,17 +50,25 @@ jobs:
         working-directory: apps/mobile
         env:
           EXPO_PUBLIC_NAIJARIDE_API_URL: https://naijaride-api.onrender.com
-          EXPO_PUBLIC_NAIJARIDE_DEV_AUTH_BYPASS: "false"
+          # This workflow creates a development/test APK only. Production builds must keep OTP enabled.
+          EXPO_PUBLIC_NAIJARIDE_DEV_AUTH_BYPASS: "true"
         run: npx expo prebuild --platform android --clean --no-install
 
-      - name: Build debug APK
+      - name: Build bundled Android APK
         working-directory: apps/mobile/android
-        run: ./gradlew --no-daemon assembleDebug
+        run: ./gradlew --no-daemon assembleRelease
+
+      - name: Verify the APK contains the JavaScript bundle
+        working-directory: apps/mobile/android
+        run: |
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK"
+          unzip -Z1 "$APK" | grep -qx "assets/index.android.bundle"
 
       - name: Upload installable APK
         uses: actions/upload-artifact@v4
         with:
-          name: naijaride-android-debug-apk
-          path: apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          name: naijaride-android-development-apk
+          path: apps/mobile/android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 14

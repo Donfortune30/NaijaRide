@@ -29,6 +29,7 @@ Never put database credentials, Supabase service-role keys, JWT signing secrets,
 - Passenger ride and haulage requests, Nigerian location lookup, and request history.
 - Driver/haulier vehicle registration, approval-aware job access, job acceptance, and trip status updates.
 - Secure local persistence for the user access token.
+- Foreground GPS sharing by an assigned partner during an active trip and passenger live-location display.
 
 ## Android test APK
 
@@ -36,10 +37,11 @@ The repository includes a GitHub Actions workflow at `.github/workflows/android-
 
 - It runs automatically when mobile app source or the workflow changes on `main`.
 - It can also be started manually from the repository's **Actions → Android APK → Run workflow** page.
-- The workflow generates the native Android project with Expo Prebuild, builds a debug-signed APK, and uploads it as the `naijaride-android-debug-apk` artifact for 14 days.
-- Download the artifact from the successful workflow run, extract it, and install `app-debug.apk` on an Android test device. Allow installation from the source used to open the APK if Android asks.
+- The workflow generates the native Android project with Expo Prebuild, builds the **release variant** so the JavaScript bundle is packaged inside the APK, and uploads it as the `naijaride-android-development-apk` artifact for 14 days.
+- The test APK enables the development-only phone-verification bypass. The API must also have `NAIJARIDE_DEV_AUTH_BYPASS=true`.
+- Download the artifact from the successful workflow run, extract the APK, and install it on an Android test device. Allow installation from the source used to open the APK if Android asks.
 
-This is an installable testing build, not a Play Store production release. A production release still needs a protected signing key, signed release build, device testing, and store compliance checks.
+This is a development/test APK signed with the debug signing key, not a Play Store production release. A production release needs a protected signing key, production OTP delivery, development bypass disabled in both app and API, device testing, and store compliance checks.
 
 ## Production readiness
 
