@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Location from "expo-location";
+import * as DocumentPicker from "expo-document-picker";
 import { Linking } from "react-native";
 
 const API = (process.env.EXPO_PUBLIC_NAIJARIDE_API_URL || "https://naijaride-api.onrender.com").replace(/\/$/, "");
@@ -10,6 +11,8 @@ type Role = "customer" | "driver" | "haulier";
 type User = { id: string; fullName: string; phone: string; role: Role; accountStatus: string };
 type Job = { id: string; service_type: string; status: string; pickup_label: string; destination_label: string; vehicle_category?: string };
 type Vehicle = { id: string; category: string; registration_number: string; make: string; model: string; verification_status: string };
+type VehicleDocument = { id: string; document_type: string; mime_type: string; file_size_bytes: number; uploaded_at: string; downloadUrl: string };
+type VehicleDocumentType = "driver_license" | "insurance" | "vehicle_registration";
 type LiveLocation = { latitude: number; longitude: number; accuracy_m: number | null; heading_deg: number | null; speed_mps: number | null; recorded_at: string; is_fresh?: boolean };
 
 async function api<T>(path: string, options: { method?: string; token?: string; body?: unknown } = {}): Promise<T> {
@@ -55,6 +58,7 @@ export default function App() {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [history, setHistory] = useState<Job[]>([]);
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
+  const [vehicleDocuments, setVehicleDocuments] = useState<Record<string, VehicleDocument[]>>({});
   const [registration, setRegistration] = useState("");
   const [make, setMake] = useState("");
   const [model, setModel] = useState("");
@@ -87,6 +91,13 @@ export default function App() {
       } else {
         const vehicleResult = await api<{ vehicles: Vehicle[] }>("/v1/vehicles/me", { token });
         setVehicles(vehicleResult.vehicles);
+        const documentEntries = await Promise.all(vehicleResult.vehicles.map(async vehicle => {
+          try {
+            const result = await api<{ documents: VehicleDocument[] }>("/v1/vehicle-documents/" + vehicle.id, { token });
+            return [vehicle.id, result.documents] as const;
+          } catch { return [vehicle.id, []] as const; }
+        }));
+        setVehicleDocuments(Object.fromEntries(documentEntries));
         try {
           const jobResult = await api<{ requests: Job[] }>("/v1/requests/available", { token });
           setJobs(jobResult.requests);
@@ -219,6 +230,43 @@ export default function App() {
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not create request."); }
     finally { setBusy(false); }
   }
+  async function uploadVehicleDocument(vehicleId: string, documentType: VehicleDocumentType) {
+    setBusy(true); setMessage("");
+    try {
+      const picked = await DocumentPicker.getDocumentAsync({
+        type: ["application/pdf", "image/jpeg", "image/png"],
+        copyToCacheDirectory: true,
+        multiple: false
+      });
+      if (picked.canceled || !picked.assets?.length) return;
+      const asset = picked.assets[0];
+      if (asset.size && asset.size > 8 * 1024 * 1024) {
+        setMessage("Choose a document smaller than 8 MB.");
+        return;
+      }
+      const fileResponse = await fetch(asset.uri);
+      if (!fileResponse.ok) throw new Error("Could not read the selected document.");
+      const file = await fileResponse.blob();
+      if (!file.size || file.size > 8 * 1024 * 1024) throw new Error("Document must be between 1 byte and 8 MB.");
+      const mimeType = asset.mimeType || file.type || "application/octet-stream";
+      const response = await fetch(API + "/v1/vehicle-documents/" + vehicleId + "/" + documentType, {
+        method: "PUT",
+        headers: { Authorization: "Bearer " + token, "Content-Type": mimeType },
+        body: file
+      });
+      const result = await response.json().catch(() => ({})) as { error?: string };
+      if (!response.ok) throw new Error(result.error || "Document upload failed.");
+      setMessage("Document uploaded securely.");
+      await loadData();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not upload the document.");
+    } finally { setBusy(false); }
+  }
+
+  function openVehicleDocument(document: VehicleDocument) {
+    void Linking.openURL(document.downloadUrl).catch(() => setMessage("Could not open the document."));
+  }
+
   function navigateToJob(job: Job) {
     const destinationUrl = "https://www.google.com/maps/dir/?api=1&destination=" + encodeURIComponent(job.destination_label);
     void Linking.openURL(destinationUrl).catch(() => setMessage("Could not open Maps on this device."));
@@ -288,7 +336,22 @@ export default function App() {
             <Field label="MODEL" value={model} onChange={setModel} placeholder="Corolla"/>
             <Field label="COLOUR" value={colour} onChange={setColour} placeholder="Silver"/>
             <Primary title={busy ? "Submitting…" : "Submit vehicle"} onPress={addVehicle} disabled={busy}/>
-            {vehicles.map(v=><Text key={v.id} style={s.vehicle}>{v.make} {v.model} · {v.registration_number} · {v.verification_status}</Text>)}
+            {vehicles.map(v=><View key={v.id} style={s.vehicleCard}>
+              <Text style={s.vehicle}>{v.make} {v.model} · {v.registration_number} · {v.verification_status.replace(/_/g," ")}</Text>
+              <Text style={s.label}>VEHICLE DOCUMENTS · PDF / JPG / PNG · MAX 8 MB</Text>
+              {(["driver_license","insurance","vehicle_registration"] as VehicleDocumentType[]).map(type=>{
+                const uploaded = (vehicleDocuments[v.id] || []).find(doc=>doc.document_type===type);
+                const title = type==="driver_license"?"Driver's licence":type==="insurance"?"Insurance certificate":"Vehicle registration";
+                return <View key={type} style={s.documentRow}>
+                  <View style={s.documentInfo}>
+                    <Text style={s.documentTitle}>{title}</Text>
+                    <Text style={s.documentMeta}>{uploaded ? "Uploaded · "+new Date(uploaded.uploaded_at).toLocaleDateString() : "Not uploaded"}</Text>
+                  </View>
+                  {uploaded ? <Pressable onPress={()=>openVehicleDocument(uploaded)}><Text style={s.link}>View</Text></Pressable> : null}
+                  <Pressable disabled={busy} onPress={()=>uploadVehicleDocument(v.id,type)}><Text style={s.documentAction}>{uploaded?"Replace":"Upload"}</Text></Pressable>
+                </View>;
+              })}
+            </View>)}
             <View style={s.locationStatus}><View style={[s.dot, !locationSharing && { backgroundColor: "#8294a8" }]}/><Text style={s.hint}>{locationSharing ? "Live GPS sharing is active for your assigned trip." : "GPS sharing starts automatically when an active trip is assigned."}</Text></View>
             <Text style={s.panelTitle}>Available jobs</Text>
             {jobs.length ? jobs.map(job=><View key={job.id}><JobCard job={job}/><Primary title="Navigate to destination" onPress={()=>navigateToJob(job)}/><Primary title={job.status==="requested"?"Accept job":job.status==="driver_assigned"?"I'm arriving":job.status==="arriving"?"Start trip":"Complete trip"} onPress={()=>partnerAction(job.id,job.status==="requested"?"accept":job.status==="driver_assigned"?"arriving":job.status==="arriving"?"in_progress":"completed")} disabled={busy || job.status==="completed"}/></View>) : <Text style={s.sub}>No jobs available. An approved vehicle is required.</Text>}
@@ -347,6 +410,6 @@ const s=StyleSheet.create({
  welcome:{flexDirection:"row",justifyContent:"space-between",alignItems:"center",marginBottom:18},avatar:{width:44,height:44,borderRadius:22,backgroundColor:"#a8e66b",alignItems:"center",justifyContent:"center"},avatarText:{fontSize:18,fontWeight:"900",color:"#10200a"},
  status:{flexDirection:"row",alignItems:"center",gap:8,marginBottom:10},dot:{width:7,height:7,borderRadius:4,backgroundColor:"#a8e66b"},statusText:{fontSize:10,color:"#a8e66b",letterSpacing:1,fontWeight:"800"},
  tracking:{padding:12,borderRadius:11,backgroundColor:"#0b2635",borderWidth:1,borderColor:"#315b4c",marginBottom:10},trackingTitle:{fontSize:9,color:"#a8e66b",fontWeight:"900",letterSpacing:1.1,marginBottom:6},trackingCoords:{fontSize:13,color:"#fff",fontWeight:"800"},trackingMeta:{fontSize:11,color:"#a9b8ca",lineHeight:17,marginTop:5},locationStatus:{flexDirection:"row",alignItems:"center",gap:8,marginBottom:10},
- job:{padding:13,borderRadius:12,backgroundColor:"#0a1b2c",borderWidth:1,borderColor:"#28435d",marginBottom:9},jobTitle:{color:"#fff",fontSize:13,fontWeight:"800",textTransform:"capitalize",marginBottom:8},jobLine:{color:"#b4c2d1",fontSize:12,marginBottom:4},jobRef:{color:"#8da0b6",fontSize:9,marginTop:7,letterSpacing:1},vehicle:{color:"#d2e2cf",fontSize:12,paddingVertical:8},profileName:{fontSize:18,fontWeight:"800",color:"#fff",marginBottom:6},
+ job:{padding:13,borderRadius:12,backgroundColor:"#0a1b2c",borderWidth:1,borderColor:"#28435d",marginBottom:9},jobTitle:{color:"#fff",fontSize:13,fontWeight:"800",textTransform:"capitalize",marginBottom:8},jobLine:{color:"#b4c2d1",fontSize:12,marginBottom:4},jobRef:{color:"#8da0b6",fontSize:9,marginTop:7,letterSpacing:1},vehicle:{color:"#d2e2cf",fontSize:12,paddingVertical:8},vehicleCard:{padding:12,backgroundColor:"#0a1b2c",borderRadius:12,borderWidth:1,borderColor:"#28435d",marginTop:10},documentRow:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",gap:8,paddingVertical:10,borderTopWidth:1,borderTopColor:"#203a53"},documentInfo:{flex:1},documentTitle:{fontSize:12,color:"#fff",fontWeight:"700"},documentMeta:{fontSize:10,color:"#8da0b6",marginTop:3},documentAction:{fontSize:11,color:"#a8e66b",fontWeight:"900"},profileName:{fontSize:18,fontWeight:"800",color:"#fff",marginBottom:6},
  tabbar:{height:64,backgroundColor:"#0c2034",borderTopWidth:1,borderTopColor:"#203a53",flexDirection:"row",alignItems:"center",justifyContent:"space-around"},tab:{flex:1,alignItems:"center",padding:12},tabText:{color:"#8294a8",fontSize:12,fontWeight:"700"},tabActive:{color:"#a8e66b"},link:{color:"#a8e66b",fontSize:12,fontWeight:"700",marginTop:14}
 });
