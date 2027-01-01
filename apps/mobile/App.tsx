@@ -99,6 +99,13 @@ export default function App() {
   }, [token, user]);
   useEffect(() => { void loadData(); }, [loadData]);
 
+  // Keep partner jobs and active trip state current without manual navigation.
+  useEffect(() => {
+    if (!token || !user || user.role === "customer") return;
+    const timer = setInterval(() => { void loadData(); }, 20000);
+    return () => clearInterval(timer);
+  }, [token, user?.role, loadData]);
+
   const activePartnerTrip = jobs.find(job => ["driver_assigned", "arriving", "in_progress"].includes(job.status));
 
   // Drivers/hauliers share foreground GPS only while an assigned trip is active.
@@ -212,6 +219,11 @@ export default function App() {
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not create request."); }
     finally { setBusy(false); }
   }
+  function navigateToJob(job: Job) {
+    const destinationUrl = "https://www.google.com/maps/dir/?api=1&destination=" + encodeURIComponent(job.destination_label);
+    void Linking.openURL(destinationUrl).catch(() => setMessage("Could not open Maps on this device."));
+  }
+
   async function partnerAction(id: string, action: "accept" | "arriving" | "in_progress" | "completed") {
     setBusy(true); setMessage("");
     try {
@@ -279,7 +291,8 @@ export default function App() {
             {vehicles.map(v=><Text key={v.id} style={s.vehicle}>{v.make} {v.model} · {v.registration_number} · {v.verification_status}</Text>)}
             <View style={s.locationStatus}><View style={[s.dot, !locationSharing && { backgroundColor: "#8294a8" }]}/><Text style={s.hint}>{locationSharing ? "Live GPS sharing is active for your assigned trip." : "GPS sharing starts automatically when an active trip is assigned."}</Text></View>
             <Text style={s.panelTitle}>Available jobs</Text>
-            {jobs.length ? jobs.map(job=><View key={job.id}><JobCard job={job}/><Primary title={job.status==="requested"?"Accept job":job.status==="driver_assigned"?"I'm arriving":job.status==="arriving"?"Start trip":"Complete trip"} onPress={()=>partnerAction(job.id,job.status==="requested"?"accept":job.status==="driver_assigned"?"arriving":job.status==="arriving"?"in_progress":"completed")} disabled={busy || job.status==="completed"}/></View>) : <Text style={s.sub}>No jobs available. An approved vehicle is required.</Text>}
+            {jobs.length ? jobs.map(job=><View key={job.id}><JobCard job={job}/><Primary title="Navigate to destination" onPress={()=>navigateToJob(job)}/><Primary title={job.status==="requested"?"Accept job":job.status==="driver_assigned"?"I'm arriving":job.status==="arriving"?"Start trip":"Complete trip"} onPress={()=>partnerAction(job.id,job.status==="requested"?"accept":job.status==="driver_assigned"?"arriving":job.status==="arriving"?"in_progress":"completed")} disabled={busy || job.status==="completed"}/></View>) : <Text style={s.sub}>No jobs available. An approved vehicle is required.</Text>}
+            <Primary title={busy ? "Refreshing…" : "Refresh jobs"} onPress={loadData} disabled={busy}/>
           </View>}
           {message ? <Text style={s.message}>{message}</Text> : null}
         </>}
