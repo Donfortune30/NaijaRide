@@ -5,7 +5,7 @@ import { pool } from "../db";
 import { requireRoles } from "../auth";
 import { sendOtpSms } from "../providers/sms";
 const router=Router();
-const phoneSchema=z.string().regex(/^\+234[789][01]\d{8}$/);
+const phoneSchema=z.string().regex(/^\+234[789]\d{9}$/);
 const otpHash=(phone:string,code:string)=>createHmac("sha256",process.env.OTP_HASH_SECRET??"not-configured").update(`${phone}:${code}`).digest("hex");
 router.post("/auth/otp/request",async(req,res,next)=>{
  const parsed=z.object({phone:phoneSchema}).safeParse(req.body);

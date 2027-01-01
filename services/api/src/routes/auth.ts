@@ -116,6 +116,28 @@ router.post("/dev/session", async (req, res, next) => {
   } catch (error) { return next(error); }
 });
 
+
+const devAdminSchema = z.object({ phone: phoneSchema, fullName: z.string().trim().min(2).max(160) });
+router.post("/dev/admin-session", async (req, res, next) => {
+  if (process.env.NAIJARIDE_DEV_AUTH_BYPASS !== "true") return res.status(404).json({ error: "Not found" });
+  const parsed = devAdminSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Enter a valid name and Nigerian mobile number" });
+  const allowedPhone = process.env.NAIJARIDE_DEV_ADMIN_PHONE;
+  if (!allowedPhone || parsed.data.phone !== allowedPhone) return res.status(403).json({ error: "This phone number is not authorised for development administrator access." });
+  if (!pool) return res.status(503).json({ error: "Account service is not connected to its database" });
+  if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) return res.status(503).json({ error: "Authentication security is not configured" });
+  try {
+    const result = await pool.query(
+      "INSERT INTO users(full_name,phone_e164,role,account_status) VALUES($1,$2,'admin','active') ON CONFLICT(phone_e164) DO UPDATE SET full_name=EXCLUDED.full_name,role='admin',account_status='active',updated_at=now() RETURNING id,full_name,phone_e164,role,account_status",
+      [parsed.data.fullName, parsed.data.phone]
+    );
+    const user = result.rows[0];
+    const accessToken = issueAccessToken({ id: user.id, role: user.role, accountStatus: user.account_status });
+    return res.json({ accessToken, tokenType: "Bearer", expiresInSeconds: 3600,
+      user: { id: user.id, fullName: user.full_name, phone: user.phone_e164, role: user.role, accountStatus: user.account_status }, developmentOnly: true });
+  } catch (error) { return next(error); }
+});
+
 router.get("/me", authenticate, async (req, res, next) => {
   if (!pool || !req.authUser) return res.status(503).json({ error: "Account service unavailable" });
   try {
