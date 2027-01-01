@@ -96,8 +96,11 @@ function App() {
   async function requestCode(event: FormEvent) {
     event.preventDefault(); setError(""); setNotice("");
     const entered = phone.trim().replace(/[\s()-]/g, "");
-    const normalized = entered.startsWith("0") ? "+234" + entered.slice(1) : entered.startsWith("234") ? "+" + entered : entered;
-    if (!/^\+234[789]\d{8}$/.test(normalized)) { setError("Enter a valid Nigerian mobile number, e.g. +2348012345678."); return; }
+    let national = entered.startsWith("+234") ? entered.slice(4) : entered.startsWith("234") ? entered.slice(3) : entered;
+    if (national.startsWith("0")) national = national.slice(1);
+    if (national.startsWith("234")) national = national.slice(3);
+    const normalized = "+234" + national;
+    if (!/^\+234[789]\d{9}$/.test(normalized)) { setError("Enter a valid Nigerian mobile number, e.g. +2348012345678."); return; }
     setBusy(true);
     try {
       if (import.meta.env.DEV) {
