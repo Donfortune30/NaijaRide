@@ -7,7 +7,7 @@ NaijaRide passenger home includes a native Google Maps surface with pickup, dest
 1. Create or select a Google Cloud project.
 2. Enable **Maps SDK for Android** (and Maps SDK for iOS if Google Maps is required on iOS).
 3. Create an API key and restrict it to Android application ID `com.naijaride.app` plus the build certificate SHA-1. Do not commit the key.
-4. Add the key as a GitHub Actions repository secret named `GOOGLE_MAPS_API_KEY`. The Android APK workflow injects it through the Expo config plugin at native prebuild time.
+4. Add the Android key as a GitHub Actions repository secret named `GOOGLE_MAPS_API_KEY`. The Android APK workflow injects it through the Expo config plugin at native prebuild time and prints the APK signing SHA-1 in the Actions job summary for application-key restrictions. For an iOS Google Maps build, use a separate iOS-restricted key in `GOOGLE_MAPS_IOS_API_KEY`.
 5. Rebuild the APK after adding or rotating the key. A key added after an APK is built is not retroactive.
 
 When the secret is absent, the app shows a clear setup state and retains the external Google Maps handoff rather than showing a blank map.
