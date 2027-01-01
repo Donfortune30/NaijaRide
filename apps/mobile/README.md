@@ -30,6 +30,17 @@ Never put database credentials, Supabase service-role keys, JWT signing secrets,
 - Driver/haulier vehicle registration, approval-aware job access, job acceptance, and trip status updates.
 - Secure local persistence for the user access token.
 
-## Release
+## Android test APK
 
-Use EAS Build for signed Android AAB/APK and iOS builds. Store credentials and signing material in EAS, not in source control. Before public launch, disable the development bypass on the API and in the app build environment, and complete live OTP delivery and operational acceptance testing.
+The repository includes a GitHub Actions workflow at `.github/workflows/android-apk.yml`.
+
+- It runs automatically when mobile app source or the workflow changes on `main`.
+- It can also be started manually from the repository's **Actions → Android APK → Run workflow** page.
+- The workflow generates the native Android project with Expo Prebuild, builds a debug-signed APK, and uploads it as the `naijaride-android-debug-apk` artifact for 14 days.
+- Download the artifact from the successful workflow run, extract it, and install `app-debug.apk` on an Android test device. Allow installation from the source used to open the APK if Android asks.
+
+This is an installable testing build, not a Play Store production release. A production release still needs a protected signing key, signed release build, device testing, and store compliance checks.
+
+## Production readiness
+
+Before public launch, disable the development bypass on the API and in the app build environment, configure live OTP delivery, and complete operational acceptance testing.
