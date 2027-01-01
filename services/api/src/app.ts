@@ -7,6 +7,7 @@ import admin from "./routes/admin";
 import vehicles from "./routes/vehicles";
 import documents from "./routes/documents";
 import pricing from "./routes/pricing";
+import locations from "./routes/locations";
 import { pool } from "./db";
 
 const app = express();
@@ -51,6 +52,7 @@ app.use("/v1/auth", auth);
 app.use("/v1/admin", admin);
 app.use("/v1/vehicles", vehicles);
 app.use("/v1/pricing", pricing);
+app.use("/v1/locations", locations);
 app.use(
   "/v1/vehicle-documents",
   (req, res, next) => {
