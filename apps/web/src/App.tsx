@@ -28,16 +28,9 @@ async function api<T>(path: string, options: { method?: string; body?: unknown; 
 
 const wait = (ms: number) => new Promise(resolve => window.setTimeout(resolve, ms));
 async function geocode(address: string): Promise<GeoPoint> {
-  const url = new URL("https://nominatim.openstreetmap.org/search");
-  url.searchParams.set("format", "jsonv2");
-  url.searchParams.set("limit", "1");
-  url.searchParams.set("countrycodes", "ng");
-  url.searchParams.set("q", address);
-  const response = await fetch(url, { headers: { Accept: "application/json" } });
-  if (!response.ok) throw new Error("Location search is temporarily unavailable. Please try again.");
-  const results = await response.json() as Array<{ lat: string; lon: string; display_name: string }>;
-  if (!results.length) throw new Error(`We couldn't find “${address}”. Add a nearby landmark or more detail.`);
-  return { lat: Number(results[0].lat), lon: Number(results[0].lon), display_name: results[0].display_name };
+  const response = await api<{ results: GeoPoint[] }>(`/v1/locations/search?q=${encodeURIComponent(address)}`);
+  if (!response.results.length) throw new Error(`We couldn't find “${address}”. Add a nearby landmark or more detail.`);
+  return response.results[0];
 }
 
 function App() {
