@@ -2,7 +2,7 @@ import { Router } from "express";
 import { createHmac, randomInt } from "node:crypto";
 import { z } from "zod";
 import { pool } from "../db";
-import { requireRoles } from "../auth";
+import { authenticate, requireRoles } from "../auth";
 import { sendOtpSms } from "../providers/sms";
 const router=Router();
 const phoneSchema=z.string().regex(/^\+234[789]\d{9}$/);
@@ -27,6 +27,9 @@ router.post("/auth/otp/request",async(req,res,next)=>{
   return res.status(202).json({message:"If this number belongs to an active operations account, a code will be sent.",expiresInSeconds:300});
  }catch(error){return next(error);}
 });
+
+// OTP request remains public; authenticate all operations endpoints below.
+router.use(authenticate);
 router.get("/vehicles",requireRoles("admin","support"),async(req,res,next)=>{
  if(!pool)return res.status(503).json({error:"Operations database unavailable"});
  const status=typeof req.query.status==="string"?req.query.status:"pending";
