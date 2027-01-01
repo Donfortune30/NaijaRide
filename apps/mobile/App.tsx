@@ -163,7 +163,7 @@ export default function App() {
 
   if (!ready) return <SafeAreaView style={s.center}><ActivityIndicator color="#a8e66b" size="large" /></SafeAreaView>;
   return <SafeAreaView style={s.safe}>
-    <StatusBar barStyle="light-content" backgroundColor="#071a2b" />
+    <StatusBar barStyle="light-content" />
     <View style={s.header}><Text style={s.logo}>Naija<Text style={s.accent}>Ride</Text></Text><Text style={s.country}>NIGERIA · NGN</Text></View>
     <KeyboardAvoidingView style={s.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
@@ -198,7 +198,7 @@ export default function App() {
             {mode==="haul" && <><Text style={s.label}>VEHICLE CATEGORY</Text><View style={s.roleRow}>{["van","pickup","truck","flatbed"].map(item=><Choice key={item} active={loadType===item} onPress={()=>setLoadType(item)}>{item}</Choice>)}</View></>}
             <Primary title={busy ? "Locating…" : mode==="ride" ? "Request a ride" : "Request haulage"} onPress={createRequest} disabled={busy}/>
             <Text style={s.hint}>Locations are searched within Nigeria. Any fare must be confirmed before travel.</Text>
-          </View> : screen === "partner" || user.role !== "customer" ? <View style={s.panel}>
+          </View> : <View style={s.panel}>
             <Text style={s.panelTitle}>Partner workspace</Text>
             <Text style={s.sub}>Register a vehicle to unlock job access after operations approval.</Text>
             <Field label="VEHICLE REGISTRATION" value={registration} onChange={setRegistration} placeholder="ABC-123-XY"/>
