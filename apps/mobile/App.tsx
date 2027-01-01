@@ -80,11 +80,15 @@ export default function App() {
         const result = await api<{ requests: Job[] }>("/v1/requests", { token });
         setHistory(result.requests);
       } else {
-        const [jobResult, vehicleResult] = await Promise.all([
-          api<{ requests: Job[] }>("/v1/requests/available", { token }),
-          api<{ vehicles: Vehicle[] }>("/v1/vehicles/me", { token })
-        ]);
-        setJobs(jobResult.requests); setVehicles(vehicleResult.vehicles);
+        const vehicleResult = await api<{ vehicles: Vehicle[] }>("/v1/vehicles/me", { token });
+        setVehicles(vehicleResult.vehicles);
+        try {
+          const jobResult = await api<{ requests: Job[] }>("/v1/requests/available", { token });
+          setJobs(jobResult.requests);
+        } catch (error) {
+          setJobs([]);
+          setMessage(error instanceof Error ? error.message : "Job access requires an approved vehicle.");
+        }
       }
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not refresh your account."); }
   }, [token, user]);
