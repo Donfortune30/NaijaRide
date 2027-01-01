@@ -209,7 +209,7 @@ export default function App() {
             {vehicles.map(v=><Text key={v.id} style={s.vehicle}>{v.make} {v.model} · {v.registration_number} · {v.verification_status}</Text>)}
             <Text style={s.panelTitle}>Available jobs</Text>
             {jobs.length ? jobs.map(job=><View key={job.id}><JobCard job={job}/><Primary title={job.status==="requested"?"Accept job":job.status==="driver_assigned"?"I'm arriving":job.status==="arriving"?"Start trip":"Complete trip"} onPress={()=>partnerAction(job.id,job.status==="requested"?"accept":job.status==="driver_assigned"?"arriving":job.status==="arriving"?"in_progress":"completed")} disabled={busy || job.status==="completed"}/></View>) : <Text style={s.sub}>No jobs available. An approved vehicle is required.</Text>}
-          </View> : <View style={s.panel}><Text style={s.panelTitle}>Your profile</Text><Text style={s.profileName}>{user.fullName}</Text><Text style={s.sub}>{user.phone}</Text><Primary title="Sign out" onPress={signOut}/></View>}
+          </View>}
           {message ? <Text style={s.message}>{message}</Text> : null}
         </>}
         {message && !user ? <Text style={s.message}>{message}</Text> : null}
