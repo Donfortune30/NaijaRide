@@ -73,7 +73,7 @@ router.get("/available", requireRoles("driver", "haulier"), async (req, res, nex
     if (!vehicle.rowCount) return res.status(403).json({ error: "An approved vehicle is required before accepting jobs" });
     const result = await pool.query(
       `SELECT id,service_type,status,pickup_label,destination_label,pickup_lat,pickup_lng,
-              destination_lat,destination_lng,vehicle_category,scheduled_at,created_at
+              destination_lat,destination_lng,vehicle_category,estimated_fare_kobo,currency,scheduled_at,created_at
        FROM service_requests
        WHERE service_type=$1
          AND (status='requested' OR (assigned_driver_id=$2 AND status IN ('driver_assigned','arriving','in_progress')))
@@ -297,7 +297,7 @@ router.get("/", requireRoles("customer", "admin", "support"), async (req, res, n
   try {
     const operations = ["admin", "support"].includes(req.authUser.role);
     const result = operations
-      ? await pool.query("SELECT id,service_type,status,pickup_label,destination_label,scheduled_at,created_at FROM service_requests ORDER BY created_at DESC LIMIT 100")
+      ? await pool.query("SELECT id,service_type,status,pickup_label,destination_label,estimated_fare_kobo,currency,scheduled_at,created_at FROM service_requests ORDER BY created_at DESC LIMIT 100")
       : await pool.query("SELECT id,service_type,status,pickup_label,destination_label,scheduled_at,created_at FROM service_requests WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 100", [req.authUser.id]);
     return res.json({ requests: result.rows });
   } catch (error) {
