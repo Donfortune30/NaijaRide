@@ -274,6 +274,23 @@ export default function App() {
     finally { setBusy(false); }
   }
 
+  function sendSOS(job: Job) {
+    Alert.alert("Send SOS alert?", "This will notify the NaijaRide operations safety queue for this active trip. If you are in immediate danger, contact local emergency services as well.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Send SOS", style: "destructive", onPress: () => {
+        void (async () => {
+          setBusy(true); setMessage("");
+          try {
+            await api("/v1/incidents", { token, body: { requestId: job.id, category: "emergency", description: "Emergency assistance requested from the active trip." } });
+            setMessage("SOS alert sent to NaijaRide operations. If you are in immediate danger, contact local emergency services.");
+          } catch (error) {
+            setMessage(error instanceof Error ? error.message : "Could not send SOS alert.");
+          } finally { setBusy(false); }
+        })();
+      } }
+    ]);
+  }
+
   async function uploadVehicleDocument(vehicleId: string, documentType: VehicleDocumentType) {
     setBusy(true); setMessage("");
     try {
@@ -364,7 +381,7 @@ export default function App() {
         </View> : <>
           <View style={s.welcome}><View><Text style={s.eyebrow}>WELCOME BACK</Text><Text style={s.heroSmall}>Hello, {user.fullName.split(" ")[0]}.</Text></View><View style={s.avatar}><Text style={s.avatarText}>{user.fullName.slice(0,1).toUpperCase()}</Text></View></View>
           <View style={s.status}><View style={s.dot}/><Text style={s.statusText}>{user.role.toUpperCase()} · {user.accountStatus.replace("_"," ").toUpperCase()}</Text></View>
-          {user.role === "customer" ? screen === "activity" ? <View style={s.panel}><Text style={s.panelTitle}>Your requests</Text>{history.length ? history.map(item=><View key={item.id}><JobCard job={item}/>{["driver_assigned","arriving","in_progress"].includes(item.status) && <TrackingCard location={liveLocations[item.id] ?? null} onOpenMap={loc => { if (loc) void Linking.openURL("https://www.google.com/maps/search/?api=1&query=" + loc.latitude + "," + loc.longitude); }}/>}</View>) : <Text style={s.sub}>Your ride and haulage history will appear here.</Text>}<Primary title="Refresh" onPress={loadData}/></View> : screen === "profile" ? <View style={s.panel}><Text style={s.panelTitle}>Your profile</Text><Text style={s.profileName}>{user.fullName}</Text><Text style={s.sub}>{user.phone}</Text><Text style={s.sub}>Passenger account</Text><Primary title="Sign out" onPress={signOut}/></View> : <View style={s.panel}>
+          {user.role === "customer" ? screen === "activity" ? <View style={s.panel}><Text style={s.panelTitle}>Your requests</Text>{history.length ? history.map(item=><View key={item.id}><JobCard job={item}/>{["driver_assigned","arriving","in_progress"].includes(item.status) && <><TrackingCard location={liveLocations[item.id] ?? null} onOpenMap={loc => { if (loc) void Linking.openURL("https://www.google.com/maps/search/?api=1&query=" + loc.latitude + "," + loc.longitude); }}/><Pressable disabled={busy} onPress={()=>sendSOS(item)} style={{backgroundColor:"#8d2635",padding:13,borderRadius:10,marginTop:8,alignItems:"center"}}><Text style={{color:"#fff",fontWeight:"800"}}>{busy?"PLEASE WAIT…":"SOS · EMERGENCY ASSISTANCE"}</Text></Pressable></>}</View>) : <Text style={s.sub}>Your ride and haulage history will appear here.</Text>}<Primary title="Refresh" onPress={loadData}/></View> : screen === "profile" ? <View style={s.panel}><Text style={s.panelTitle}>Your profile</Text><Text style={s.profileName}>{user.fullName}</Text><Text style={s.sub}>{user.phone}</Text><Text style={s.sub}>Passenger account</Text><Primary title="Sign out" onPress={signOut}/></View> : <View style={s.panel}>
             <Text style={s.panelTitle}>Where are you going?</Text>
             <View style={s.roleRow}><Choice active={mode==="ride"} onPress={()=>{setMode("ride");setFareQuote(null);setQuotedRoute(null);}}>Ride</Choice><Choice active={mode==="haul"} onPress={()=>{setMode("haul");setFareQuote(null);setQuotedRoute(null);}}>Send a load</Choice></View>
             <LocationField label="PICKUP LOCATION" value={pickup} onChange={v=>{setPickup(v);setFareQuote(null);setQuotedRoute(null);}} placeholder="Search pickup area, street or landmark" />
