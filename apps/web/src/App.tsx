@@ -1,19 +1,41 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useCallback, useEffect, useState } from "react";
 
 const API = (import.meta.env.VITE_API_URL || "https://naijaride-api.onrender.com").replace(/\/$/, "");
 type Role = "customer" | "driver" | "haulier";
-type User = { fullName: string; phone: string; role: Role; accountStatus: string };
+type User = { id?: string; fullName: string; phone: string; role: Role; accountStatus: string };
 type Mode = "ride" | "haul";
+type ServiceRequest = {
+  id: string; service_type: Mode; status: string; pickup_label: string; destination_label: string;
+  vehicle_category?: string | null; scheduled_at?: string | null; created_at?: string;
+};
+type GeoPoint = { lat: number; lon: number; display_name: string };
 
-async function api<T>(path: string, body: unknown): Promise<T> {
+async function api<T>(path: string, options: { method?: string; body?: unknown; token?: string } = {}): Promise<T> {
   const response = await fetch(`${API}${path}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body)
+    method: options.method || (options.body === undefined ? "GET" : "POST"),
+    headers: {
+      ...(options.body === undefined ? {} : { "Content-Type": "application/json" }),
+      ...(options.token ? { Authorization: `Bearer ${options.token}` } : {})
+    },
+    ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) })
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || "We couldn't complete that request. Please try again.");
   return data as T;
+}
+
+const wait = (ms: number) => new Promise(resolve => window.setTimeout(resolve, ms));
+async function geocode(address: string): Promise<GeoPoint> {
+  const url = new URL("https://nominatim.openstreetmap.org/search");
+  url.searchParams.set("format", "jsonv2");
+  url.searchParams.set("limit", "1");
+  url.searchParams.set("countrycodes", "ng");
+  url.searchParams.set("q", address);
+  const response = await fetch(url, { headers: { Accept: "application/json" } });
+  if (!response.ok) throw new Error("Location search is temporarily unavailable. Please try again.");
+  const results = await response.json() as Array<{ lat: string; lon: string; display_name: string }>;
+  if (!results.length) throw new Error(`We couldn't find “${address}”. Add a nearby landmark or more detail.`);
+  return { lat: Number(results[0].lat), lon: Number(results[0].lon), display_name: results[0].display_name };
 }
 
 function App() {
@@ -30,9 +52,37 @@ function App() {
   const [user, setUser] = useState<User | null>(() => {
     try { const raw = localStorage.getItem("naijaride_user"); return raw ? JSON.parse(raw) as User : null; } catch { return null; }
   });
+  const [token, setToken] = useState(() => localStorage.getItem("naijaride_token") || "");
   const [pickup, setPickup] = useState("");
   const [destination, setDestination] = useState("");
   const [vehicle, setVehicle] = useState("Standard car");
+  const [requests, setRequests] = useState<ServiceRequest[]>([]);
+  const [jobs, setJobs] = useState<ServiceRequest[]>([]);
+  const [panelBusy, setPanelBusy] = useState(false);
+
+  const loadCustomerRequests = useCallback(async () => {
+    if (!token || user?.role !== "customer") return;
+    try {
+      const result = await api<{requests: ServiceRequest[]}>("/v1/requests", { token });
+      setRequests(result.requests);
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not load your trips."); }
+  }, [token, user?.role]);
+
+  const loadJobs = useCallback(async () => {
+    if (!token || !user || (user.role !== "driver" && user.role !== "haulier")) return;
+    setPanelBusy(true);
+    try {
+      const result = await api<{requests: ServiceRequest[]}>("/v1/requests/available", { token });
+      setJobs(result.requests);
+      setError("");
+    } catch (e) {
+      setJobs([]);
+      setError(e instanceof Error ? e.message : "Could not load available jobs.");
+    } finally { setPanelBusy(false); }
+  }, [token, user]);
+
+  useEffect(() => { void loadCustomerRequests(); }, [loadCustomerRequests]);
+  useEffect(() => { void loadJobs(); }, [loadJobs]);
 
   async function requestCode(event: FormEvent) {
     event.preventDefault(); setError(""); setNotice("");
@@ -40,7 +90,7 @@ function App() {
     if (!/^\+234[789][01]\d{8}$/.test(normalized)) { setError("Enter a valid Nigerian mobile number, e.g. +2348012345678."); return; }
     setBusy(true);
     try {
-      await api("/v1/auth/otp/request", { phone: normalized, fullName: fullName.trim(), role });
+      await api("/v1/auth/otp/request", { body: { phone: normalized, fullName: fullName.trim(), role } });
       setPhone(normalized); setStep("verify"); setNotice("Your 6-digit verification code has been sent.");
     } catch (e) { setError(e instanceof Error ? e.message : "Unable to send your code."); }
     finally { setBusy(false); }
@@ -49,37 +99,73 @@ function App() {
   async function verifyCode(event: FormEvent) {
     event.preventDefault(); setError(""); setNotice(""); setBusy(true);
     try {
-      const result = await api<{accessToken:string;user:{fullName:string;phone:string;role:Role;accountStatus:string}}>("/v1/auth/otp/verify", { phone, code });
-      const profile = result.user;
+      const result = await api<{accessToken:string;user:User}>("/v1/auth/otp/verify", { body: { phone, code } });
       localStorage.setItem("naijaride_token", result.accessToken);
-      localStorage.setItem("naijaride_user", JSON.stringify(profile));
-      setUser(profile); setAuthOpen(false); setCode(""); setNotice(`Welcome, ${profile.fullName.split(" ")[0]}.`);
+      localStorage.setItem("naijaride_user", JSON.stringify(result.user));
+      setToken(result.accessToken); setUser(result.user); setAuthOpen(false); setCode("");
+      setNotice(result.user.accountStatus === "active" ? `Welcome, ${result.user.fullName.split(" ")[0]}.` : "Your partner account is awaiting operations approval.");
     } catch (e) { setError(e instanceof Error ? e.message : "That code could not be verified."); }
     finally { setBusy(false); }
   }
 
   function signOut() {
     localStorage.removeItem("naijaride_token"); localStorage.removeItem("naijaride_user");
-    setUser(null); setNotice("You have been signed out.");
+    setToken(""); setUser(null); setRequests([]); setJobs([]); setNotice("You have been signed out.");
   }
 
   function openAuth(nextRole: Role = "customer") {
     setRole(nextRole); setStep("details"); setError(""); setNotice(""); setAuthOpen(true);
   }
 
-  function submitTrip(event: FormEvent) {
-    event.preventDefault();
-    setError("");
-    if (!user) { openAuth("customer"); setError("Sign in to continue with your request."); return; }
-    setNotice("Your account is ready. Live location search, route pricing and dispatch will be enabled in the next platform release.");
+  async function submitTrip(event: FormEvent) {
+    event.preventDefault(); setError(""); setNotice("");
+    if (!user || !token) { openAuth("customer"); setError("Sign in as a passenger to request a ride or haulage."); return; }
+    if (user.role !== "customer") { setError("Only passenger/customer accounts can create service requests."); return; }
+    setBusy(true); setNotice("Finding your pickup and destination on the map…");
+    try {
+      const pickupPoint = await geocode(pickup.trim());
+      await wait(1100);
+      const destinationPoint = await geocode(destination.trim());
+      const result = await api<{request: ServiceRequest}>("/v1/requests", {
+        token, body: {
+          service: mode, pickupLabel: pickup.trim(), destinationLabel: destination.trim(),
+          pickupLat: pickupPoint.lat, pickupLng: pickupPoint.lon,
+          destinationLat: destinationPoint.lat, destinationLng: destinationPoint.lon,
+          ...(mode === "haul" ? { vehicleCategory: vehicle } : {})
+        }
+      });
+      setNotice(`${mode === "ride" ? "Ride" : "Haulage"} request created. Reference: ${result.request.id.slice(0, 8).toUpperCase()}. Waiting for a service partner.`);
+      setPickup(""); setDestination(""); await loadCustomerRequests();
+    } catch (e) { setError(e instanceof Error ? e.message : "Unable to create your request."); setNotice(""); }
+    finally { setBusy(false); }
+  }
+
+  async function acceptJob(id: string) {
+    if (!token) return;
+    setPanelBusy(true); setError("");
+    try {
+      await api(`/v1/requests/${id}/accept`, { token, body: {} });
+      setNotice("Job accepted. You can now update its trip status.");
+      await loadJobs();
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not accept this job."); }
+    finally { setPanelBusy(false); }
+  }
+
+  async function updateJob(id: string, status: "arriving" | "in_progress" | "completed") {
+    if (!token) return;
+    setPanelBusy(true); setError("");
+    try {
+      await api(`/v1/requests/${id}/status`, { method: "PATCH", token, body: { status } });
+      setNotice(`Trip status updated: ${status.replace("_", " ")}.`);
+      await loadJobs();
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not update trip status."); }
+    finally { setPanelBusy(false); }
   }
 
   return <div className="app-shell">
     <header className="topbar">
       <a className="brand" href="#" aria-label="NaijaRide home"><span className="brand-mark">N</span><span>Naija<span className="brand-accent">Ride</span></span></a>
-      <nav className="desktop-nav" aria-label="Main navigation">
-        <a href="#how">How it works</a><a href="#services">Services</a><a href="#safety">Safety</a>
-      </nav>
+      <nav className="desktop-nav" aria-label="Main navigation"><a href="#how">How it works</a><a href="#services">Services</a><a href="#safety">Safety</a></nav>
       <div className="top-actions">
         {user ? <div className="account-chip"><span className="online-dot"/><span>{user.fullName.split(" ")[0]}</span><button onClick={signOut}>Sign out</button></div> : <><button className="text-button" onClick={() => openAuth()}>Sign in</button><button className="button button-small" onClick={() => openAuth()}>Get started <span>↗</span></button></>}
       </div>
@@ -102,25 +188,35 @@ function App() {
               <button role="tab" aria-selected={mode === "haul"} className={mode === "haul" ? "selected" : ""} onClick={() => setMode("haul")}><span>▣</span> Send a load</button>
             </div>
             <form onSubmit={submitTrip}>
-              <label className="field-label" htmlFor="pickup">{mode === "ride" ? "PICKUP LOCATION" : "PICKUP / COLLECTION"} </label>
+              <label className="field-label" htmlFor="pickup">{mode === "ride" ? "PICKUP LOCATION" : "PICKUP / COLLECTION"}</label>
               <div className="location-field"><span className="pin pin-green"/><input id="pickup" value={pickup} onChange={e=>setPickup(e.target.value)} placeholder="Enter pickup area or address" required minLength={3}/></div>
               <div className="route-connector"><span/></div>
               <label className="field-label" htmlFor="destination">{mode === "ride" ? "YOUR DESTINATION" : "DELIVERY ADDRESS"}</label>
               <div className="location-field"><span className="pin pin-blue"/><input id="destination" value={destination} onChange={e=>setDestination(e.target.value)} placeholder="Where are you going?" required minLength={3}/></div>
-              {mode === "haul" ? <><label className="field-label vehicle-label" htmlFor="vehicle">VEHICLE / LOAD TYPE</label><select id="vehicle" value={vehicle} onChange={e=>setVehicle(e.target.value)}><option>Standard car</option><option>Bike / dispatch</option><option>Small van</option><option>Pickup truck</option><option>3-ton truck</option><option>Heavy-duty truck</option></select></> : <div className="service-note"><span>✦</span> Choose your route to get started</div>}
-              <button className="button button-wide" type="submit">{mode === "ride" ? "Continue to ride" : "Continue to haul"} <span>→</span></button>
+              {mode === "haul" ? <><label className="field-label vehicle-label" htmlFor="vehicle">VEHICLE / LOAD TYPE</label><select id="vehicle" value={vehicle} onChange={e=>setVehicle(e.target.value)}><option>Standard car</option><option>Bike / dispatch</option><option>Small van</option><option>Pickup truck</option><option>3-ton truck</option><option>Heavy-duty truck</option></select></> : <div className="service-note"><span>✦</span> Locations are checked against OpenStreetMap before booking</div>}
+              <button className="button button-wide" type="submit" disabled={busy}>{busy ? "Locating / submitting…" : mode === "ride" ? "Request a ride" : "Request haulage"} <span>→</span></button>
             </form>
-            <p className="booking-caption">No charge to get started <span>·</span> Prices shown before confirmation</p>
+            <p className="booking-caption">No charge to request <span>·</span> Any fare must be confirmed before travel</p>
           </div>
           <div className="hero-card-note"><span className="shield">✓</span><span><strong>Your journey, your control</strong><small>Clear information at every step.</small></span><span className="note-arrow">↗</span></div>
         </div>
         <div className="hero-orb orb-one"/><div className="hero-orb orb-two"/>
       </section>
 
-      <section className="trust-strip" id="safety">
-        <div><strong>01</strong><span>Designed around<br/>Nigerian cities</span></div><div><strong>02</strong><span>Ride and haulage<br/>in one platform</span></div><div><strong>03</strong><span>Safety-first<br/>journey experience</span></div><div><strong>04</strong><span>Transparent<br/>trip information</span></div>
-      </section>
+      {user && user.role === "customer" && <section className="activity-section" aria-live="polite">
+        <div className="activity-heading"><div><span className="mini-label">YOUR ACCOUNT</span><h2>Recent requests</h2></div><button className="refresh-button" onClick={()=>void loadCustomerRequests()}>Refresh ↻</button></div>
+        {requests.length ? <div className="request-list">{requests.map(item=><article className="request-row" key={item.id}><div><strong>{item.service_type === "ride" ? "Ride" : "Haulage"} · {item.pickup_label}</strong><span>To {item.destination_label}</span><small>Ref {item.id.slice(0,8).toUpperCase()}</small></div><span className={`status-pill status-${item.status}`}>{item.status.replaceAll("_"," ")}</span></article>)}</div> : <p className="empty-requests">Your ride and haulage requests will appear here.</p>}
+      </section>}
 
+      {user && (user.role === "driver" || user.role === "haulier") && <section className="activity-section" aria-live="polite">
+        <div className="activity-heading"><div><span className="mini-label">SERVICE PARTNER PORTAL</span><h2>{user.role === "driver" ? "Available rides" : "Available loads"}</h2></div><button className="refresh-button" onClick={()=>void loadJobs()}>Refresh ↻</button></div>
+        {error && <p className="partner-hint">{error}</p>}
+        {panelBusy && <p className="empty-requests">Loading requests…</p>}
+        {!panelBusy && jobs.length === 0 && <p className="empty-requests">No available requests right now. An approved vehicle is required to receive jobs.</p>}
+        <div className="request-list">{jobs.map(item=><article className="request-row" key={item.id}><div><strong>{item.pickup_label}</strong><span>To {item.destination_label}</span><small>{item.vehicle_category || item.service_type} · Ref {item.id.slice(0,8).toUpperCase()}</small></div><div className="partner-actions"><span className={`status-pill status-${item.status}`}>{item.status.replaceAll("_"," ")}</span>{item.status === "requested" ? <button className="button button-small" disabled={panelBusy} onClick={()=>void acceptJob(item.id)}>Accept job</button> : item.status === "driver_assigned" ? <button className="button button-small" disabled={panelBusy} onClick={()=>void updateJob(item.id,"arriving")}>I'm arriving</button> : item.status === "arriving" ? <button className="button button-small" disabled={panelBusy} onClick={()=>void updateJob(item.id,"in_progress")}>Start trip</button> : item.status === "in_progress" ? <button className="button button-small" disabled={panelBusy} onClick={()=>void updateJob(item.id,"completed")}>Complete</button> : null}</div></article>)}</div>
+      </section>}
+
+      <section className="trust-strip" id="safety"><div><strong>01</strong><span>Designed around<br/>Nigerian cities</span></div><div><strong>02</strong><span>Ride and haulage<br/>in one platform</span></div><div><strong>03</strong><span>Safety-first<br/>journey experience</span></div><div><strong>04</strong><span>Transparent<br/>trip information</span></div></section>
       <section className="services-section" id="how">
         <div className="section-intro"><span className="mini-label">ONE PLATFORM. MORE POSSIBILITIES.</span><h2>Whatever you need to move,<br/><span>we're moving with you.</span></h2><p>From getting across town to moving goods across states, NaijaRide brings everyday transport and logistics together.</p></div>
         <div className="service-grid">
@@ -130,7 +226,7 @@ function App() {
       </section>
       <section className="closing-cta"><div><span className="mini-label">YOUR NEXT MOVE STARTS HERE</span><h2>Let's get moving.</h2><p>Create your account and be ready for the next release of NaijaRide services.</p></div><button className="button" onClick={()=>openAuth()}>Create your account <span>↗</span></button></section>
     </main>
-    <footer><a className="brand footer-brand" href="#"><span className="brand-mark">N</span><span>Naija<span className="brand-accent">Ride</span></span></a><span>© {new Date().getFullYear()} NaijaRide Technologies</span><span>Built for Nigeria <b>●</b></span></footer>
+    <footer><a className="brand footer-brand" href="#"><span className="brand-mark">N</span><span>Naija<span className="brand-accent">Ride</span></span></a><span>© {new Date().getFullYear()} NaijaRide Technologies</span><span>Built for Nigeria <b>●</b></span><small className="map-attribution">Location search © OpenStreetMap contributors</small></footer>
 
     {(notice || error) && !authOpen && <div className={error ? "toast toast-error" : "toast"} role="status"><span>{error || notice}</span><button onClick={()=>{setError("");setNotice("");}}>×</button></div>}
     {authOpen && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setAuthOpen(false);}}><section className="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title">
