@@ -86,13 +86,21 @@ function App() {
 
   async function requestCode(event: FormEvent) {
     event.preventDefault(); setError(""); setNotice("");
-    const normalized = phone.replace(/[\s()-]/g, "");
-    if (!/^\+234[789][01]\d{8}$/.test(normalized)) { setError("Enter a valid Nigerian mobile number, e.g. +2348012345678."); return; }
+    const normalized = phone.replace(/[\\s()-]/g, "");
+    if (!/^\\+234[789][01]\\d{8}$/.test(normalized)) { setError("Enter a valid Nigerian mobile number, e.g. +2348012345678."); return; }
     setBusy(true);
     try {
-      await api("/v1/auth/otp/request", { body: { phone: normalized, fullName: fullName.trim(), role } });
-      setPhone(normalized); setStep("verify"); setNotice("Your 6-digit verification code has been sent.");
-    } catch (e) { setError(e instanceof Error ? e.message : "Unable to send your code."); }
+      if (import.meta.env.DEV) {
+        const result = await api<{accessToken:string;user:User}>("/v1/auth/dev/session", { body: { phone: normalized, fullName: fullName.trim(), role } });
+        localStorage.setItem("naijaride_token", result.accessToken);
+        localStorage.setItem("naijaride_user", JSON.stringify(result.user));
+        setToken(result.accessToken); setUser(result.user); setAuthOpen(false);
+        setNotice(result.user.accountStatus === "active" ? `Development session ready for ${result.user.fullName.split(" ")[0]}.` : "Development partner account created; vehicle approval is still required.");
+      } else {
+        await api("/v1/auth/otp/request", { body: { phone: normalized, fullName: fullName.trim(), role } });
+        setPhone(normalized); setStep("verify"); setNotice("Your 6-digit verification code has been sent.");
+      }
+    } catch (e) { setError(e instanceof Error ? e.message : "Unable to start your session."); }
     finally { setBusy(false); }
   }
 
@@ -232,16 +240,16 @@ function App() {
     {authOpen && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setAuthOpen(false);}}><section className="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title">
       <button className="modal-close" onClick={()=>setAuthOpen(false)} aria-label="Close">×</button>
       <a className="brand modal-brand" href="#"><span className="brand-mark">N</span><span>Naija<span className="brand-accent">Ride</span></span></a>
-      <span className="mini-label">{step === "details" ? "GET STARTED WITH NAIJARIDE" : "PHONE VERIFICATION"}</span>
+      <span className="mini-label">{step === "details" ? (import.meta.env.DEV ? "DEVELOPMENT ACCESS · OTP DISABLED" : "GET STARTED WITH NAIJARIDE") : "PHONE VERIFICATION"}</span>
       <h2 id="auth-title">{step === "details" ? "Your journey starts here." : "Enter your code."}</h2>
-      <p>{step === "details" ? "Create your account with your Nigerian phone number." : `We sent a 6-digit code to ${phone}. It expires in 5 minutes.`}</p>
+      <p>{step === "details" ? (import.meta.env.DEV ? "Development mode: continue without SMS verification. This shortcut is disabled in production." : "Create your account with your Nigerian phone number.") : `We sent a 6-digit code to ${phone}. It expires in 5 minutes.`}</p>
       {error && <div className="form-error" role="alert">{error}</div>}
       {notice && <div className="form-success" role="status">{notice}</div>}
       {step === "details" ? <form onSubmit={requestCode}>
         <label htmlFor="fullName">Full name</label><input id="fullName" value={fullName} onChange={e=>setFullName(e.target.value)} placeholder="Enter your full name" required minLength={2}/>
         <label htmlFor="phone">Mobile number</label><input id="phone" value={phone} onChange={e=>setPhone(e.target.value)} placeholder="+234 801 234 5678" inputMode="tel" required/>
         <label htmlFor="role">I want to join as</label><select id="role" value={role} onChange={e=>setRole(e.target.value as Role)}><option value="customer">Passenger / customer</option><option value="driver">Driver</option><option value="haulier">Haulier / logistics partner</option></select>
-        <button className="button button-wide" disabled={busy}>{busy ? "Sending code…" : "Send verification code"} <span>→</span></button>
+        <button className="button button-wide" disabled={busy}>{busy ? "Creating session…" : import.meta.env.DEV ? "Continue without verification" : "Send verification code"} <span>→</span></button>
       </form> : <form onSubmit={verifyCode}>
         <label htmlFor="otp">6-digit verification code</label><input id="otp" value={code} onChange={e=>setCode(e.target.value.replace(/\D/g,"").slice(0,6))} placeholder="000000" inputMode="numeric" autoComplete="one-time-code" required minLength={6} maxLength={6}/>
         <button className="button button-wide" disabled={busy || code.length!==6}>{busy ? "Verifying…" : "Verify and continue"} <span>→</span></button>
