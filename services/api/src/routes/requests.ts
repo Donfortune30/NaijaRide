@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { pool } from "../db";
 import { requireActive, requireRoles } from "../auth";
+import { calculateFare } from "../pricing";
 
 const router = Router();
 
@@ -34,15 +35,16 @@ router.post("/", requireRoles("customer"), async (req, res, next) => {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    const fareQuote = await calculateFare(client, value.service, value.service === "ride" ? "standard" : (value.vehicleCategory ?? ""), value.pickupLat, value.pickupLng, value.destinationLat, value.destinationLng);
     const created = await client.query(
       `INSERT INTO service_requests
         (customer_id,service_type,status,pickup_label,destination_label,pickup_lat,pickup_lng,
-         destination_lat,destination_lng,vehicle_category,notes,scheduled_at)
-       VALUES ($1,$2,'requested',$3,$4,$5,$6,$7,$8,$9,$10,$11)
-       RETURNING id,service_type,status,pickup_label,destination_label,vehicle_category,scheduled_at,created_at`,
+         destination_lat,destination_lng,vehicle_category,notes,scheduled_at,estimated_fare_kobo,currency)
+       VALUES ($1,$2,'requested',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'NGN')
+       RETURNING id,service_type,status,pickup_label,destination_label,vehicle_category,scheduled_at,estimated_fare_kobo,currency,created_at`,
       [req.authUser.id, value.service, value.pickupLabel, value.destinationLabel,
        value.pickupLat, value.pickupLng, value.destinationLat, value.destinationLng,
-       value.vehicleCategory ?? null, value.notes ?? null, value.scheduledAt ?? null]
+       value.vehicleCategory ?? null, value.notes ?? null, value.scheduledAt ?? null, fareQuote?.fareKobo ?? null]
     );
     const request = created.rows[0];
     await client.query(
