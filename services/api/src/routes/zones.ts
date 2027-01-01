@@ -66,7 +66,7 @@ router.post("/", requireRoles("admin"), async (req, res, next) => {
   } catch (error: any) {
     await client.query("ROLLBACK");
     if (error?.code === "23505") return res.status(409).json({ error: "A service zone with this name already exists" });
-    if (error?.code === "22023" || error?.code === "XX000") return res.status(400).json({ error: "Invalid GeoJSON polygon. Check the coordinates and try again." });
+    if (error?.code === "22023" || error?.code === "XX000" || error?.code === "23514") return res.status(400).json({ error: "Invalid GeoJSON polygon. Check the coordinates and try again." });
     return next(error);
   } finally { client.release(); }
 });
