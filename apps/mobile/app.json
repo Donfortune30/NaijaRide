@@ -19,6 +19,14 @@
     },
     "extra": {
       "apiUrl": "https://naijaride-api.onrender.com"
-    }
+    },
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow NaijaRide to share your live location with your passenger during an active trip."
+        }
+      ]
+    ]
   }
 }
