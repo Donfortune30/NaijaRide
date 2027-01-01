@@ -34,6 +34,20 @@ router.post("/", requireRoles("customer"), async (req, res, next) => {
   if (value.scheduledAt && new Date(value.scheduledAt).getTime() <= Date.now()) {
     return res.status(400).json({ error: "Scheduled time must be in the future" });
   }
+  const coverage = await pool.query(
+    `SELECT
+       EXISTS(SELECT 1 FROM service_zones WHERE is_active=true AND $1=ANY(service_types)) AS configured,
+       EXISTS(
+         SELECT 1 FROM service_zones
+         WHERE is_active=true AND $1=ANY(service_types)
+           AND ST_Covers(boundary,ST_SetSRID(ST_MakePoint($2,$3),4326))
+           AND ST_Covers(boundary,ST_SetSRID(ST_MakePoint($4,$5),4326))
+       ) AS covered`,
+    [value.service,value.pickupLng,value.pickupLat,value.destinationLng,value.destinationLat]
+  );
+  if (coverage.rows[0]?.configured && !coverage.rows[0]?.covered) {
+    return res.status(422).json({ error: "Pickup and destination must both be inside an active NaijaRide service zone for this service." });
+  }
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
