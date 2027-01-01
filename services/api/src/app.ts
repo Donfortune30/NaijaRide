@@ -4,7 +4,7 @@ import helmet from "helmet";
 import requests from "./routes/requests";
 import auth from "./routes/auth";
 import admin from "./routes/admin";
-import vehicles from "./routes/vehicles";
+import vehicles from "./routes/vehicles";\nimport documents from "./routes/documents";
 import { pool } from "./db";
 
 const app = express();
@@ -47,7 +47,7 @@ app.get("/health/ready", async (_req, res) => {
 
 app.use("/v1/auth", auth);
 app.use("/v1/admin", admin);
-app.use("/v1/vehicles", vehicles);
+app.use("/v1/vehicles", vehicles);\napp.use("/v1/vehicle-documents", (req,res,next) => req.method === "PUT"\n  ? express.raw({type:["image/jpeg","image/png","application/pdf"],limit:"8mb"})(req,res,next)\n  : next(), documents);
 app.use("/v1/requests", requests);
 app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
   console.error("Unhandled API error", err);
