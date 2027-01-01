@@ -9,7 +9,9 @@ const API = (process.env.EXPO_PUBLIC_NAIJARIDE_API_URL || "https://naijaride-api
 const DEV_BYPASS = process.env.EXPO_PUBLIC_NAIJARIDE_DEV_AUTH_BYPASS === "true";
 type Role = "customer" | "driver" | "haulier";
 type User = { id: string; fullName: string; phone: string; role: Role; accountStatus: string };
-type Job = { id: string; service_type: string; status: string; pickup_label: string; destination_label: string; vehicle_category?: string };
+type Job = { id: string; service_type: string; status: string; pickup_label: string; destination_label: string; vehicle_category?: string; estimated_fare_kobo?: number | string | null; currency?: string };
+type FareQuote = { distanceKm: number; billableKm: number; fareKobo: number; fareNaira: number; baseFareNaira: number; distanceFareNaira: number; currency: "NGN" };
+type QuotedRoute = { key: string; pickupLat: number; pickupLng: number; destinationLat: number; destinationLng: number };
 type Vehicle = { id: string; category: string; registration_number: string; make: string; model: string; verification_status: string };
 type VehicleDocument = { id: string; document_type: string; mime_type: string; file_size_bytes: number; uploaded_at: string; downloadUrl: string };
 type VehicleDocumentType = "driver_license" | "insurance" | "vehicle_registration";
@@ -54,6 +56,8 @@ export default function App() {
   const [verifyStep, setVerifyStep] = useState(false);
   const [pickup, setPickup] = useState("");
   const [destination, setDestination] = useState("");
+  const [fareQuote, setFareQuote] = useState<FareQuote | null>(null);
+  const [quotedRoute, setQuotedRoute] = useState<QuotedRoute | null>(null);
   const [loadType, setLoadType] = useState("van");
   const [jobs, setJobs] = useState<Job[]>([]);
   const [history, setHistory] = useState<Job[]>([]);
@@ -215,21 +219,62 @@ export default function App() {
     await AsyncStorage.multiRemove(["naijaride_token", "naijaride_user"]);
     setToken(""); setUser(null); setScreen("home"); setHistory([]); setJobs([]); setMessage("You have signed out.");
   }
+  function currentRouteKey() {
+    return [mode,pickup.trim(),destination.trim(),mode==="haul"?loadType:"standard"].join("|");
+  }
+  async function prepareFareQuote() {
+    setMessage("Finding your locations…");
+    const from = await geocode(pickup.trim());
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    const to = await geocode(destination.trim());
+    const key = currentRouteKey();
+    const route = { key, pickupLat: from.lat, pickupLng: from.lng, destinationLat: to.lat, destinationLng: to.lng };
+    try {
+      const result = await api<{ quote: FareQuote }>("/v1/pricing/quote", {
+        token,
+        body: { service: mode, pickupLat: from.lat, pickupLng: from.lng,
+          destinationLat: to.lat, destinationLng: to.lng,
+          ...(mode === "haul" ? { vehicleCategory: loadType } : {}) }
+      });
+      setFareQuote(result.quote);
+      setQuotedRoute(route);
+      setMessage("Estimated fare: ₦" + result.quote.fareNaira.toLocaleString("en-NG",{minimumFractionDigits:2,maximumFractionDigits:2}) + ". Review the estimate and confirm your booking.");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not calculate a fare estimate.";
+      if (message.toLowerCase().includes("pricing has not yet been configured")) {
+        setFareQuote(null);
+        setQuotedRoute(route);
+        setMessage("Fare pricing is not configured yet. You can still submit this request; operations will confirm the fare.");
+        return;
+      }
+      throw error;
+    }
+  }
   async function createRequest() {
     if (!user) { setMessage("Sign in to request a ride or haulage."); return; }
     if (user.role !== "customer") { setMessage("Only passenger accounts can create requests."); return; }
     if (pickup.trim().length < 3 || destination.trim().length < 3) { setMessage("Enter both pickup and destination."); return; }
-    setBusy(true); setMessage("Finding your locations…");
+    setBusy(true); setMessage("");
     try {
-      const from = await geocode(pickup.trim());
-      await new Promise(resolve => setTimeout(resolve, 1100));
-      const to = await geocode(destination.trim());
-      const result = await api<{ request: Job }>("/v1/requests", { token, body: { service: mode, pickupLabel: pickup.trim(), destinationLabel: destination.trim(), pickupLat: from.lat, pickupLng: from.lng, destinationLat: to.lat, destinationLng: to.lng, ...(mode === "haul" ? { vehicleCategory: loadType } : {}) } });
-      setMessage("Request created. Reference: " + result.request.id.slice(0, 8).toUpperCase());
-      setPickup(""); setDestination(""); setScreen("activity"); await loadData();
+      const key = currentRouteKey();
+      if (!quotedRoute || quotedRoute.key !== key) {
+        await prepareFareQuote();
+        return;
+      }
+      const result = await api<{ request: Job }>("/v1/requests", { token, body: {
+        service: mode, pickupLabel: pickup.trim(), destinationLabel: destination.trim(),
+        pickupLat: quotedRoute.pickupLat, pickupLng: quotedRoute.pickupLng,
+        destinationLat: quotedRoute.destinationLat, destinationLng: quotedRoute.destinationLng,
+        ...(mode === "haul" ? { vehicleCategory: loadType } : {})
+      } });
+      const savedFare = result.request.estimated_fare_kobo;
+      setMessage("Request created. Reference: " + result.request.id.slice(0, 8).toUpperCase() +
+        (savedFare != null ? " · Estimated fare ₦" + (Number(savedFare)/100).toLocaleString("en-NG",{minimumFractionDigits:2,maximumFractionDigits:2}) : " · Fare to be confirmed"));
+      setPickup(""); setDestination(""); setFareQuote(null); setQuotedRoute(null); setScreen("activity"); await loadData();
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not create request."); }
     finally { setBusy(false); }
   }
+
   async function uploadVehicleDocument(vehicleId: string, documentType: VehicleDocumentType) {
     setBusy(true); setMessage("");
     try {
@@ -322,11 +367,11 @@ export default function App() {
           <View style={s.status}><View style={s.dot}/><Text style={s.statusText}>{user.role.toUpperCase()} · {user.accountStatus.replace("_"," ").toUpperCase()}</Text></View>
           {user.role === "customer" ? screen === "activity" ? <View style={s.panel}><Text style={s.panelTitle}>Your requests</Text>{history.length ? history.map(item=><View key={item.id}><JobCard job={item}/>{["driver_assigned","arriving","in_progress"].includes(item.status) && <TrackingCard location={liveLocations[item.id] ?? null} onOpenMap={loc => { if (loc) void Linking.openURL("https://www.google.com/maps/search/?api=1&query=" + loc.latitude + "," + loc.longitude); }}/>}</View>) : <Text style={s.sub}>Your ride and haulage history will appear here.</Text>}<Primary title="Refresh" onPress={loadData}/></View> : screen === "profile" ? <View style={s.panel}><Text style={s.panelTitle}>Your profile</Text><Text style={s.profileName}>{user.fullName}</Text><Text style={s.sub}>{user.phone}</Text><Text style={s.sub}>Passenger account</Text><Primary title="Sign out" onPress={signOut}/></View> : <View style={s.panel}>
             <Text style={s.panelTitle}>Where are you going?</Text>
-            <View style={s.roleRow}><Choice active={mode==="ride"} onPress={()=>setMode("ride")}>Ride</Choice><Choice active={mode==="haul"} onPress={()=>setMode("haul")}>Send a load</Choice></View>
-            <Field label="PICKUP LOCATION" value={pickup} onChange={setPickup} placeholder="Enter pickup area or address" />
-            <Field label="DESTINATION" value={destination} onChange={setDestination} placeholder="Where are you going?" />
-            {mode==="haul" && <><Text style={s.label}>VEHICLE CATEGORY</Text><View style={s.roleRow}>{["van","pickup","truck","flatbed"].map(item=><Choice key={item} active={loadType===item} onPress={()=>setLoadType(item)}>{item}</Choice>)}</View></>}
-            <Primary title={busy ? "Locating…" : mode==="ride" ? "Request a ride" : "Request haulage"} onPress={createRequest} disabled={busy}/>
+            <View style={s.roleRow}><Choice active={mode==="ride"} onPress={()=>{setMode("ride");setFareQuote(null);setQuotedRoute(null);}}>Ride</Choice><Choice active={mode==="haul"} onPress={()=>{setMode("haul");setFareQuote(null);setQuotedRoute(null);}}>Send a load</Choice></View>
+            <Field label="PICKUP LOCATION" value={pickup} onChange={v=>{setPickup(v);setFareQuote(null);setQuotedRoute(null);}} placeholder="Enter pickup area or address" />
+            <Field label="DESTINATION" value={destination} onChange={v=>{setDestination(v);setFareQuote(null);setQuotedRoute(null);}} placeholder="Where are you going?" />
+            {mode==="haul" && <><Text style={s.label}>VEHICLE CATEGORY</Text><View style={s.roleRow}>{["van","pickup","truck","flatbed"].map(item=><Choice key={item} active={loadType===item} onPress={()=>{setLoadType(item);setFareQuote(null);setQuotedRoute(null);}}>{item}</Choice>)}</View></>}
+            {fareQuote && <View style={s.quoteCard}><Text style={s.quoteLabel}>ESTIMATED FARE</Text><Text style={s.quoteAmount}>₦{fareQuote.fareNaira.toLocaleString("en-NG",{minimumFractionDigits:2,maximumFractionDigits:2})}</Text><Text style={s.quoteMeta}>{fareQuote.distanceKm.toFixed(2)} km route · {fareQuote.billableKm} billable km</Text><Text style={s.quoteMeta}>Includes base fare and distance charge. Final fare may change if the route changes.</Text></View>}<Primary title={busy ? "Please wait…" : quotedRoute && quotedRoute.key===currentRouteKey() ? (fareQuote ? "Confirm booking" : "Submit request") : "Get fare estimate"} onPress={createRequest} disabled={busy}/>
             <Text style={s.hint}>Locations are searched within Nigeria. Any fare must be confirmed before travel.</Text>
           </View> : <View style={s.panel}>
             <Text style={s.panelTitle}>Partner workspace</Text>
@@ -379,7 +424,7 @@ function Choice({children,active,onPress}:{children:string;active:boolean;onPres
   return <Pressable onPress={onPress} style={[s.choice,active&&s.choiceActive]}><Text style={[s.choiceText,active&&s.choiceTextActive]}>{children}</Text></Pressable>;
 }
 function JobCard({job}:{job:Job}) {
-  return <View style={s.job}><Text style={s.jobTitle}>{job.service_type==="ride"?"Ride":"Haulage"} · {job.status.replace(/_/g," ")}</Text><Text style={s.jobLine}>From: {job.pickup_label}</Text><Text style={s.jobLine}>To: {job.destination_label}</Text><Text style={s.jobRef}>REF {job.id.slice(0,8).toUpperCase()}</Text></View>;
+  return <View style={s.job}><Text style={s.jobTitle}>{job.service_type==="ride"?"Ride":"Haulage"} · {job.status.replace(/_/g," ")}</Text><Text style={s.jobLine}>From: {job.pickup_label}</Text><Text style={s.jobLine}>To: {job.destination_label}</Text>{job.estimated_fare_kobo != null && <Text style={s.jobLine}>Estimated fare: ₦{(Number(job.estimated_fare_kobo)/100).toLocaleString("en-NG",{minimumFractionDigits:2,maximumFractionDigits:2})}</Text>}<Text style={s.jobRef}>REF {job.id.slice(0,8).toUpperCase()}</Text></View>;
 }
 function TrackingCard({location,onOpenMap}:{location:LiveLocation|null;onOpenMap:(location:LiveLocation|null)=>void}) {
   return <View style={s.tracking}>
@@ -410,6 +455,6 @@ const s=StyleSheet.create({
  welcome:{flexDirection:"row",justifyContent:"space-between",alignItems:"center",marginBottom:18},avatar:{width:44,height:44,borderRadius:22,backgroundColor:"#a8e66b",alignItems:"center",justifyContent:"center"},avatarText:{fontSize:18,fontWeight:"900",color:"#10200a"},
  status:{flexDirection:"row",alignItems:"center",gap:8,marginBottom:10},dot:{width:7,height:7,borderRadius:4,backgroundColor:"#a8e66b"},statusText:{fontSize:10,color:"#a8e66b",letterSpacing:1,fontWeight:"800"},
  tracking:{padding:12,borderRadius:11,backgroundColor:"#0b2635",borderWidth:1,borderColor:"#315b4c",marginBottom:10},trackingTitle:{fontSize:9,color:"#a8e66b",fontWeight:"900",letterSpacing:1.1,marginBottom:6},trackingCoords:{fontSize:13,color:"#fff",fontWeight:"800"},trackingMeta:{fontSize:11,color:"#a9b8ca",lineHeight:17,marginTop:5},locationStatus:{flexDirection:"row",alignItems:"center",gap:8,marginBottom:10},
- job:{padding:13,borderRadius:12,backgroundColor:"#0a1b2c",borderWidth:1,borderColor:"#28435d",marginBottom:9},jobTitle:{color:"#fff",fontSize:13,fontWeight:"800",textTransform:"capitalize",marginBottom:8},jobLine:{color:"#b4c2d1",fontSize:12,marginBottom:4},jobRef:{color:"#8da0b6",fontSize:9,marginTop:7,letterSpacing:1},vehicle:{color:"#d2e2cf",fontSize:12,paddingVertical:8},vehicleCard:{padding:12,backgroundColor:"#0a1b2c",borderRadius:12,borderWidth:1,borderColor:"#28435d",marginTop:10},documentRow:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",gap:8,paddingVertical:10,borderTopWidth:1,borderTopColor:"#203a53"},documentInfo:{flex:1},documentTitle:{fontSize:12,color:"#fff",fontWeight:"700"},documentMeta:{fontSize:10,color:"#8da0b6",marginTop:3},documentAction:{fontSize:11,color:"#a8e66b",fontWeight:"900"},profileName:{fontSize:18,fontWeight:"800",color:"#fff",marginBottom:6},
+ job:{padding:13,borderRadius:12,backgroundColor:"#0a1b2c",borderWidth:1,borderColor:"#28435d",marginBottom:9},jobTitle:{color:"#fff",fontSize:13,fontWeight:"800",textTransform:"capitalize",marginBottom:8},jobLine:{color:"#b4c2d1",fontSize:12,marginBottom:4},jobRef:{color:"#8da0b6",fontSize:9,marginTop:7,letterSpacing:1},quoteCard:{padding:14,backgroundColor:"#0b2635",borderWidth:1,borderColor:"#315b4c",borderRadius:12,marginTop:14},quoteLabel:{fontSize:9,color:"#a8e66b",fontWeight:"900",letterSpacing:1.2},quoteAmount:{fontSize:27,color:"#fff",fontWeight:"900",marginVertical:5},quoteMeta:{fontSize:11,color:"#a9b8ca",lineHeight:17,marginTop:3},vehicle:{color:"#d2e2cf",fontSize:12,paddingVertical:8},vehicleCard:{padding:12,backgroundColor:"#0a1b2c",borderRadius:12,borderWidth:1,borderColor:"#28435d",marginTop:10},documentRow:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",gap:8,paddingVertical:10,borderTopWidth:1,borderTopColor:"#203a53"},documentInfo:{flex:1},documentTitle:{fontSize:12,color:"#fff",fontWeight:"700"},documentMeta:{fontSize:10,color:"#8da0b6",marginTop:3},documentAction:{fontSize:11,color:"#a8e66b",fontWeight:"900"},profileName:{fontSize:18,fontWeight:"800",color:"#fff",marginBottom:6},
  tabbar:{height:64,backgroundColor:"#0c2034",borderTopWidth:1,borderTopColor:"#203a53",flexDirection:"row",alignItems:"center",justifyContent:"space-around"},tab:{flex:1,alignItems:"center",padding:12},tabText:{color:"#8294a8",fontSize:12,fontWeight:"700"},tabActive:{color:"#a8e66b"},link:{color:"#a8e66b",fontSize:12,fontWeight:"700",marginTop:14}
 });

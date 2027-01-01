@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { pool } from "../db";
 import { requireActive, requireRoles } from "../auth";
+import { calculateFare } from "../pricing";
 
 const router = Router();
 
@@ -13,7 +14,7 @@ const createSchema = z.object({
   pickupLng: z.number().min(-180).max(180),
   destinationLat: z.number().min(-90).max(90),
   destinationLng: z.number().min(-180).max(180),
-  vehicleCategory: z.string().trim().min(1).max(80).optional(),
+  vehicleCategory: z.enum(["van","pickup","truck","flatbed"]).optional(),
   notes: z.string().trim().max(1000).optional(),
   scheduledAt: z.string().datetime().optional()
 });
@@ -28,21 +29,23 @@ router.post("/", requireRoles("customer"), async (req, res, next) => {
   if (!parsed.success) return res.status(400).json({ error: "Invalid request", details: parsed.error.flatten() });
   if (!pool || !req.authUser) return unavailable(res);
   const value = parsed.data;
+  if (value.service === "haul" && !value.vehicleCategory) return res.status(400).json({ error: "Choose a haulage vehicle category" });
   if (value.scheduledAt && new Date(value.scheduledAt).getTime() <= Date.now()) {
     return res.status(400).json({ error: "Scheduled time must be in the future" });
   }
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    const fareQuote = await calculateFare(client, value.service, value.service === "ride" ? "standard" : (value.vehicleCategory ?? ""), value.pickupLat, value.pickupLng, value.destinationLat, value.destinationLng);
     const created = await client.query(
       `INSERT INTO service_requests
         (customer_id,service_type,status,pickup_label,destination_label,pickup_lat,pickup_lng,
-         destination_lat,destination_lng,vehicle_category,notes,scheduled_at)
-       VALUES ($1,$2,'requested',$3,$4,$5,$6,$7,$8,$9,$10,$11)
-       RETURNING id,service_type,status,pickup_label,destination_label,vehicle_category,scheduled_at,created_at`,
+         destination_lat,destination_lng,vehicle_category,notes,scheduled_at,estimated_fare_kobo,currency)
+       VALUES ($1,$2,'requested',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'NGN')
+       RETURNING id,service_type,status,pickup_label,destination_label,vehicle_category,scheduled_at,estimated_fare_kobo,currency,created_at`,
       [req.authUser.id, value.service, value.pickupLabel, value.destinationLabel,
        value.pickupLat, value.pickupLng, value.destinationLat, value.destinationLng,
-       value.vehicleCategory ?? null, value.notes ?? null, value.scheduledAt ?? null]
+       value.vehicleCategory ?? null, value.notes ?? null, value.scheduledAt ?? null, fareQuote?.fareKobo ?? null]
     );
     const request = created.rows[0];
     await client.query(
@@ -71,7 +74,7 @@ router.get("/available", requireRoles("driver", "haulier"), async (req, res, nex
     if (!vehicle.rowCount) return res.status(403).json({ error: "An approved vehicle is required before accepting jobs" });
     const result = await pool.query(
       `SELECT id,service_type,status,pickup_label,destination_label,pickup_lat,pickup_lng,
-              destination_lat,destination_lng,vehicle_category,scheduled_at,created_at
+              destination_lat,destination_lng,vehicle_category,estimated_fare_kobo,currency,scheduled_at,created_at
        FROM service_requests
        WHERE service_type=$1
          AND (status='requested' OR (assigned_driver_id=$2 AND status IN ('driver_assigned','arriving','in_progress')))
@@ -295,8 +298,8 @@ router.get("/", requireRoles("customer", "admin", "support"), async (req, res, n
   try {
     const operations = ["admin", "support"].includes(req.authUser.role);
     const result = operations
-      ? await pool.query("SELECT id,service_type,status,pickup_label,destination_label,scheduled_at,created_at FROM service_requests ORDER BY created_at DESC LIMIT 100")
-      : await pool.query("SELECT id,service_type,status,pickup_label,destination_label,scheduled_at,created_at FROM service_requests WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 100", [req.authUser.id]);
+      ? await pool.query("SELECT id,service_type,status,pickup_label,destination_label,estimated_fare_kobo,currency,scheduled_at,created_at FROM service_requests ORDER BY created_at DESC LIMIT 100")
+      : await pool.query("SELECT id,service_type,status,pickup_label,destination_label,estimated_fare_kobo,currency,scheduled_at,created_at FROM service_requests WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 100", [req.authUser.id]);
     return res.json({ requests: result.rows });
   } catch (error) {
     return next(error);
