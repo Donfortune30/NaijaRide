@@ -95,9 +95,10 @@ router.post("/otp/verify", async (req, res, next) => {
   finally { client.release(); }
 });
 
-// Development-only session creation. This route is deliberately unavailable in production.
+// Development-only session creation. This route is enabled only by an explicit
+// deployment flag and must be disabled before public production launch.
 router.post("/dev/session", async (req, res, next) => {
-  if (process.env.NODE_ENV === "production") return res.status(404).json({ error: "Not found" });
+  if (process.env.NAIJARIDE_DEV_AUTH_BYPASS !== "true") return res.status(404).json({ error: "Not found" });
   const parsed = requestSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid development account details", details: parsed.error.flatten() });
   if (!pool) return res.status(503).json({ error: "Account service is not connected to its database" });
