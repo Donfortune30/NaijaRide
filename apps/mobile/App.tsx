@@ -281,7 +281,31 @@ export default function App() {
         void (async () => {
           setBusy(true); setMessage("");
           try {
-            await api("/v1/incidents", { token, body: { requestId: job.id, category: "emergency", description: "Emergency assistance requested from the active trip." } });
+            let coordinates: { latitude: number; longitude: number } | undefined;
+            try {
+              const permission = await Location.getForegroundPermissionsAsync();
+              if (permission.granted) {
+                const position = await Location.getCurrentPositionAsync({
+                  accuracy: Location.Accuracy.Balanced,
+                  mayShowUserSettingsDialog: true
+                });
+                coordinates = {
+                  latitude: position.coords.latitude,
+                  longitude: position.coords.longitude
+                };
+              }
+            } catch {
+              // SOS must still be sent when GPS is unavailable or permission is denied.
+            }
+            await api("/v1/incidents", {
+              token,
+              body: {
+                requestId: job.id,
+                category: "emergency",
+                description: "Emergency assistance requested from the active trip.",
+                ...(coordinates ?? {})
+              }
+            });
             setMessage("SOS alert sent to NaijaRide operations. If you are in immediate danger, contact local emergency services.");
           } catch (error) {
             setMessage(error instanceof Error ? error.message : "Could not send SOS alert.");
