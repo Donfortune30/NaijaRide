@@ -1,3 +1,257 @@
-import React from "react"; import {SafeAreaView,StatusBar,Text,View,Pressable,StyleSheet} from "react-native";
-export default function App(){return <SafeAreaView style={s.screen}><StatusBar barStyle="light-content"/><View style={s.header}><Text style={s.logo}>Naija<Text style={s.green}>Ride</Text></Text><Text style={s.country}>NIGERIA · NGN</Text></View><Text style={s.eyebrow}>MOVE WITH CONFIDENCE</Text><Text style={s.title}>Where are you{"\n"}going today?</Text><View style={s.panel}><Text style={s.label}>YOUR JOURNEY</Text><View style={s.field}><Text style={s.green}>●</Text><Text style={s.fieldText}>Enter pickup location</Text></View><View style={s.field}><Text style={{color:"#8ab8ff"}}>●</Text><Text style={s.fieldText}>Where to?</Text></View><Pressable style={s.button}><Text style={s.buttonText}>Find a ride</Text></Pressable></View><View style={s.row}><View style={s.card}><Text style={s.icon}>🚘</Text><Text style={s.cardTitle}>Ride</Text><Text style={s.muted}>Everyday trips</Text></View><View style={s.card}><Text style={s.icon}>📦</Text><Text style={s.cardTitle}>Haul</Text><Text style={s.muted}>Move your goods</Text></View></View><Text style={s.foot}>Passenger and driver experiences are being connected to the NaijaRide platform.</Text></SafeAreaView>}
-const s=StyleSheet.create({screen:{flex:1,backgroundColor:"#09111f",padding:24,paddingTop:38},header:{flexDirection:"row",justifyContent:"space-between",alignItems:"center",marginBottom:58},logo:{fontSize:25,fontWeight:"900",color:"#fff"},green:{color:"#b9f36b"},country:{fontSize:10,color:"#91a3bb"},eyebrow:{fontSize:11,color:"#b9f36b",letterSpacing:2,fontWeight:"700"},title:{fontSize:36,lineHeight:43,color:"#fff",fontWeight:"800",marginTop:12,marginBottom:28},panel:{backgroundColor:"#111d30",borderColor:"#22334d",borderWidth:1,borderRadius:18,padding:18},label:{fontSize:10,color:"#91a3bb",letterSpacing:1.5,marginBottom:16},field:{height:52,borderRadius:10,backgroundColor:"#0b1627",marginBottom:10,flexDirection:"row",alignItems:"center",paddingHorizontal:14,gap:12},fieldText:{color:"#91a3bb",fontSize:14},button:{height:52,backgroundColor:"#b9f36b",borderRadius:10,alignItems:"center",justifyContent:"center",marginTop:8},buttonText:{color:"#101b0b",fontWeight:"800"},row:{flexDirection:"row",gap:12,marginTop:18},card:{flex:1,backgroundColor:"#111d30",borderColor:"#22334d",borderWidth:1,borderRadius:14,padding:16},icon:{fontSize:24,marginBottom:10},cardTitle:{color:"#fff",fontWeight:"700"},muted:{color:"#91a3bb",fontSize:11,marginTop:5},foot:{color:"#74869f",fontSize:11,lineHeight:17,marginTop:28}});
+import React, { useCallback, useEffect, useState } from "react";
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+
+const API = (process.env.EXPO_PUBLIC_NAIJARIDE_API_URL || "https://naijaride-api.onrender.com").replace(/\/$/, "");
+const DEV_BYPASS = process.env.EXPO_PUBLIC_NAIJARIDE_DEV_AUTH_BYPASS === "true";
+type Role = "customer" | "driver" | "haulier";
+type User = { id: string; fullName: string; phone: string; role: Role; accountStatus: string };
+type Job = { id: string; service_type: string; status: string; pickup_label: string; destination_label: string; vehicle_category?: string };
+type Vehicle = { id: string; category: string; registration_number: string; make: string; model: string; verification_status: string };
+
+async function api<T>(path: string, options: { method?: string; token?: string; body?: unknown } = {}): Promise<T> {
+  const response = await fetch(API + path, {
+    method: options.method || (options.body === undefined ? "GET" : "POST"),
+    headers: { ...(options.body === undefined ? {} : { "Content-Type": "application/json" }), ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}) },
+    ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) })
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || "Request failed. Please try again.");
+  return data as T;
+}
+function normalizePhone(value: string) {
+  let digits = value.trim().replace(/[\s()-]/g, "");
+  if (digits.startsWith("+234")) digits = digits.slice(4);
+  else if (digits.startsWith("234")) digits = digits.slice(3);
+  if (digits.startsWith("0")) digits = digits.slice(1);
+  return "+234" + digits;
+}
+async function geocode(address: string) {
+  const url = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=ng&q=" + encodeURIComponent(address);
+  const response = await fetch(url, { headers: { Accept: "application/json" } });
+  if (!response.ok) throw new Error("Location search is unavailable. Try again.");
+  const results = await response.json() as Array<{ lat: string; lon: string }>;
+  if (!results.length) throw new Error("Location not found. Add a nearby landmark or more detail.");
+  return { lat: Number(results[0].lat), lng: Number(results[0].lon) };
+}
+
+export default function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [token, setToken] = useState("");
+  const [ready, setReady] = useState(false);
+  const [screen, setScreen] = useState<"home" | "activity" | "partner" | "profile">("home");
+  const [mode, setMode] = useState<"ride" | "haul">("ride");
+  const [fullName, setFullName] = useState("");
+  const [phone, setPhone] = useState("+234");
+  const [role, setRole] = useState<Role>("customer");
+  const [code, setCode] = useState("");
+  const [verifyStep, setVerifyStep] = useState(false);
+  const [pickup, setPickup] = useState("");
+  const [destination, setDestination] = useState("");
+  const [loadType, setLoadType] = useState("van");
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [history, setHistory] = useState<Job[]>([]);
+  const [vehicles, setVehicles] = useState<Vehicle[]>([]);
+  const [registration, setRegistration] = useState("");
+  const [make, setMake] = useState("");
+  const [model, setModel] = useState("");
+  const [colour, setColour] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const savedToken = await AsyncStorage.getItem("naijaride_token");
+        const savedUser = await AsyncStorage.getItem("naijaride_user");
+        if (savedToken && savedUser) {
+          const profile = await api<{ user: User }>("/v1/auth/me", { token: savedToken });
+          setToken(savedToken); setUser(profile.user);
+        }
+      } catch { await AsyncStorage.multiRemove(["naijaride_token", "naijaride_user"]); }
+      finally { setReady(true); }
+    })();
+  }, []);
+
+  const loadData = useCallback(async () => {
+    if (!token || !user) return;
+    try {
+      if (user.role === "customer") {
+        const result = await api<{ requests: Job[] }>("/v1/requests", { token });
+        setHistory(result.requests);
+      } else {
+        const vehicleResult = await api<{ vehicles: Vehicle[] }>("/v1/vehicles/me", { token });
+        setVehicles(vehicleResult.vehicles);
+        try {
+          const jobResult = await api<{ requests: Job[] }>("/v1/requests/available", { token });
+          setJobs(jobResult.requests);
+        } catch (error) {
+          setJobs([]);
+          setMessage(error instanceof Error ? error.message : "Job access requires an approved vehicle.");
+        }
+      }
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Could not refresh your account."); }
+  }, [token, user]);
+  useEffect(() => { void loadData(); }, [loadData]);
+
+  async function saveSession(result: { accessToken: string; user: User }) {
+    await AsyncStorage.setItem("naijaride_token", result.accessToken);
+    await AsyncStorage.setItem("naijaride_user", JSON.stringify(result.user));
+    setToken(result.accessToken); setUser(result.user); setMessage(result.user.accountStatus === "active" ? "Welcome to NaijaRide." : "Partner account created. Vehicle verification is required before taking jobs.");
+  }
+  async function signIn() {
+    const normalized = normalizePhone(phone);
+    if (!/^\+234[789]\d{9}$/.test(normalized)) { setMessage("Enter a valid Nigerian mobile number."); return; }
+    if (fullName.trim().length < 2) { setMessage("Enter your full name."); return; }
+    setBusy(true); setMessage("");
+    try {
+      if (DEV_BYPASS) {
+        const result = await api<{ accessToken: string; user: User }>("/v1/auth/dev/session", { body: { phone: normalized, fullName: fullName.trim(), role } });
+        await saveSession(result);
+      } else {
+        await api("/v1/auth/otp/request", { body: { phone: normalized, fullName: fullName.trim(), role } });
+        setPhone(normalized); setVerifyStep(true); setMessage("Verification code sent to your phone.");
+      }
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Could not sign in."); }
+    finally { setBusy(false); }
+  }
+  async function verify() {
+    setBusy(true); setMessage("");
+    try {
+      const result = await api<{ accessToken: string; user: User }>("/v1/auth/otp/verify", { body: { phone: normalizePhone(phone), code } });
+      await saveSession(result); setVerifyStep(false);
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Code verification failed."); }
+    finally { setBusy(false); }
+  }
+  async function signOut() {
+    await AsyncStorage.multiRemove(["naijaride_token", "naijaride_user"]);
+    setToken(""); setUser(null); setScreen("home"); setHistory([]); setJobs([]); setMessage("You have signed out.");
+  }
+  async function createRequest() {
+    if (!user) { setMessage("Sign in to request a ride or haulage."); return; }
+    if (user.role !== "customer") { setMessage("Only passenger accounts can create requests."); return; }
+    if (pickup.trim().length < 3 || destination.trim().length < 3) { setMessage("Enter both pickup and destination."); return; }
+    setBusy(true); setMessage("Finding your locations…");
+    try {
+      const from = await geocode(pickup.trim());
+      await new Promise(resolve => setTimeout(resolve, 1100));
+      const to = await geocode(destination.trim());
+      const result = await api<{ request: Job }>("/v1/requests", { token, body: { service: mode, pickupLabel: pickup.trim(), destinationLabel: destination.trim(), pickupLat: from.lat, pickupLng: from.lng, destinationLat: to.lat, destinationLng: to.lng, ...(mode === "haul" ? { vehicleCategory: loadType } : {}) } });
+      setMessage("Request created. Reference: " + result.request.id.slice(0, 8).toUpperCase());
+      setPickup(""); setDestination(""); setScreen("activity"); await loadData();
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Could not create request."); }
+    finally { setBusy(false); }
+  }
+  async function partnerAction(id: string, action: "accept" | "arriving" | "in_progress" | "completed") {
+    setBusy(true); setMessage("");
+    try {
+      if (action === "accept") await api("/v1/requests/" + id + "/accept", { token, body: {} });
+      else await api("/v1/requests/" + id + "/status", { method: "PATCH", token, body: { status: action } });
+      setMessage(action === "accept" ? "Job accepted." : "Trip status updated."); await loadData();
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Could not update job."); }
+    finally { setBusy(false); }
+  }
+  async function addVehicle() {
+    if (!registration.trim() || !make.trim() || !model.trim() || !colour.trim()) { setMessage("Complete all vehicle details."); return; }
+    setBusy(true); setMessage("");
+    try {
+      await api("/v1/vehicles", { token, body: { category: user?.role === "driver" ? "sedan" : loadType, registrationNumber: registration.trim(), make: make.trim(), model: model.trim(), colour: colour.trim(), manufactureYear: new Date().getFullYear() } });
+      setRegistration(""); setMake(""); setModel(""); setColour(""); setMessage("Vehicle submitted for verification."); await loadData();
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Could not submit vehicle."); }
+    finally { setBusy(false); }
+  }
+
+  if (!ready) return <SafeAreaView style={s.center}><ActivityIndicator color="#a8e66b" size="large" /></SafeAreaView>;
+  return <SafeAreaView style={s.safe}>
+    <StatusBar barStyle="light-content" />
+    <View style={s.header}><Text style={s.logo}>Naija<Text style={s.accent}>Ride</Text></Text><Text style={s.country}>NIGERIA · NGN</Text></View>
+    <KeyboardAvoidingView style={s.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+      <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
+        {!user ? <View>
+          <Text style={s.eyebrow}>MOVE WITH CONFIDENCE</Text><Text style={s.hero}>Every journey.{"\n"}One better way.</Text>
+          <Text style={s.sub}>Reliable rides and dependable haulage, built around how Nigeria moves.</Text>
+          <View style={s.panel}>
+            <Text style={s.panelTitle}>{verifyStep ? "Verify your number" : "Get started"}</Text>
+            {!verifyStep ? <>
+              <Field label="FULL NAME" value={fullName} onChange={setFullName} placeholder="Your full name" />
+              <Field label="PHONE NUMBER" value={phone} onChange={setPhone} placeholder="+2348012345678" keyboard="phone-pad" />
+              <Text style={s.label}>I WANT TO CONTINUE AS</Text>
+              <View style={s.roleRow}>{(["customer","driver","haulier"] as Role[]).map(item=><Choice key={item} active={role===item} onPress={()=>setRole(item)}>{item==="customer"?"Passenger":item==="driver"?"Driver":"Haulier"}</Choice>)}</View>
+              <Primary title={busy ? "Please wait…" : DEV_BYPASS ? "Create development account" : "Continue"} onPress={signIn} disabled={busy} />
+              {DEV_BYPASS && <Text style={s.hint}>Development sign-in is enabled. Phone OTP is bypassed.</Text>}
+            </> : <>
+              <Text style={s.sub}>Enter the six-digit code sent to {phone}.</Text>
+              <Field label="VERIFICATION CODE" value={code} onChange={setCode} placeholder="000000" keyboard="number-pad" />
+              <Primary title={busy ? "Verifying…" : "Verify and continue"} onPress={verify} disabled={busy} />
+              <Pressable onPress={()=>setVerifyStep(false)}><Text style={s.link}>Change phone number</Text></Pressable>
+            </>}
+          </View>
+          <Text style={s.footnote}>By continuing, you agree to use NaijaRide responsibly and provide accurate account details.</Text>
+        </View> : <>
+          <View style={s.welcome}><View><Text style={s.eyebrow}>WELCOME BACK</Text><Text style={s.heroSmall}>Hello, {user.fullName.split(" ")[0]}.</Text></View><View style={s.avatar}><Text style={s.avatarText}>{user.fullName.slice(0,1).toUpperCase()}</Text></View></View>
+          <View style={s.status}><View style={s.dot}/><Text style={s.statusText}>{user.role.toUpperCase()} · {user.accountStatus.replace("_"," ").toUpperCase()}</Text></View>
+          {user.role === "customer" ? screen === "activity" ? <View style={s.panel}><Text style={s.panelTitle}>Your requests</Text>{history.length ? history.map(item=><JobCard key={item.id} job={item}/>) : <Text style={s.sub}>Your ride and haulage history will appear here.</Text>}<Primary title="Refresh" onPress={loadData}/></View> : screen === "profile" ? <View style={s.panel}><Text style={s.panelTitle}>Your profile</Text><Text style={s.profileName}>{user.fullName}</Text><Text style={s.sub}>{user.phone}</Text><Text style={s.sub}>Passenger account</Text><Primary title="Sign out" onPress={signOut}/></View> : <View style={s.panel}>
+            <Text style={s.panelTitle}>Where are you going?</Text>
+            <View style={s.roleRow}><Choice active={mode==="ride"} onPress={()=>setMode("ride")}>Ride</Choice><Choice active={mode==="haul"} onPress={()=>setMode("haul")}>Send a load</Choice></View>
+            <Field label="PICKUP LOCATION" value={pickup} onChange={setPickup} placeholder="Enter pickup area or address" />
+            <Field label="DESTINATION" value={destination} onChange={setDestination} placeholder="Where are you going?" />
+            {mode==="haul" && <><Text style={s.label}>VEHICLE CATEGORY</Text><View style={s.roleRow}>{["van","pickup","truck","flatbed"].map(item=><Choice key={item} active={loadType===item} onPress={()=>setLoadType(item)}>{item}</Choice>)}</View></>}
+            <Primary title={busy ? "Locating…" : mode==="ride" ? "Request a ride" : "Request haulage"} onPress={createRequest} disabled={busy}/>
+            <Text style={s.hint}>Locations are searched within Nigeria. Any fare must be confirmed before travel.</Text>
+          </View> : <View style={s.panel}>
+            <Text style={s.panelTitle}>Partner workspace</Text>
+            <Text style={s.sub}>Register a vehicle to unlock job access after operations approval.</Text>
+            <Field label="VEHICLE REGISTRATION" value={registration} onChange={setRegistration} placeholder="ABC-123-XY"/>
+            <Field label="MAKE" value={make} onChange={setMake} placeholder="Toyota"/>
+            <Field label="MODEL" value={model} onChange={setModel} placeholder="Corolla"/>
+            <Field label="COLOUR" value={colour} onChange={setColour} placeholder="Silver"/>
+            <Primary title={busy ? "Submitting…" : "Submit vehicle"} onPress={addVehicle} disabled={busy}/>
+            {vehicles.map(v=><Text key={v.id} style={s.vehicle}>{v.make} {v.model} · {v.registration_number} · {v.verification_status}</Text>)}
+            <Text style={s.panelTitle}>Available jobs</Text>
+            {jobs.length ? jobs.map(job=><View key={job.id}><JobCard job={job}/><Primary title={job.status==="requested"?"Accept job":job.status==="driver_assigned"?"I'm arriving":job.status==="arriving"?"Start trip":"Complete trip"} onPress={()=>partnerAction(job.id,job.status==="requested"?"accept":job.status==="driver_assigned"?"arriving":job.status==="arriving"?"in_progress":"completed")} disabled={busy || job.status==="completed"}/></View>) : <Text style={s.sub}>No jobs available. An approved vehicle is required.</Text>}
+          </View>}
+          {message ? <Text style={s.message}>{message}</Text> : null}
+        </>}
+        {message && !user ? <Text style={s.message}>{message}</Text> : null}
+      </ScrollView>
+    </KeyboardAvoidingView>
+    {user && <View style={s.tabbar}>
+      <Tab title="Home" active={screen==="home"} onPress={()=>setScreen("home")}/>
+      <Tab title={user.role==="customer"?"Activity":"Partner"} active={screen==="activity"||screen==="partner"} onPress={()=>setScreen(user.role==="customer"?"activity":"partner")}/>
+      <Tab title="Profile" active={screen==="profile"} onPress={()=>setScreen("profile")}/>
+    </View>}
+  </SafeAreaView>;
+}
+function Field({label,value,onChange,placeholder,keyboard}:{label:string;value:string;onChange:(v:string)=>void;placeholder:string;keyboard?:"default"|"phone-pad"|"number-pad"}) {
+  return <View style={s.fieldWrap}><Text style={s.label}>{label}</Text><TextInput value={value} onChangeText={onChange} placeholder={placeholder} placeholderTextColor="#8294a8" keyboardType={keyboard||"default"} autoCapitalize="none" style={s.input}/></View>;
+}
+function Primary({title,onPress,disabled}:{title:string;onPress:()=>void;disabled?:boolean}) {
+  return <Pressable onPress={onPress} disabled={disabled} style={[s.button,disabled&&s.disabled]}><Text style={s.buttonText}>{title}</Text></Pressable>;
+}
+function Choice({children,active,onPress}:{children:string;active:boolean;onPress:()=>void}) {
+  return <Pressable onPress={onPress} style={[s.choice,active&&s.choiceActive]}><Text style={[s.choiceText,active&&s.choiceTextActive]}>{children}</Text></Pressable>;
+}
+function JobCard({job}:{job:Job}) {
+  return <View style={s.job}><Text style={s.jobTitle}>{job.service_type==="ride"?"Ride":"Haulage"} · {job.status.replace(/_/g," ")}</Text><Text style={s.jobLine}>From: {job.pickup_label}</Text><Text style={s.jobLine}>To: {job.destination_label}</Text><Text style={s.jobRef}>REF {job.id.slice(0,8).toUpperCase()}</Text></View>;
+}
+function Tab({title,active,onPress}:{title:string;active:boolean;onPress:()=>void}) {
+  return <Pressable onPress={onPress} style={s.tab}><Text style={[s.tabText,active&&s.tabActive]}>{title}</Text></Pressable>;
+}
+const s=StyleSheet.create({
+ safe:{flex:1,backgroundColor:"#071a2b"},flex:{flex:1},center:{flex:1,alignItems:"center",justifyContent:"center",backgroundColor:"#071a2b"},
+ header:{height:64,paddingHorizontal:22,flexDirection:"row",alignItems:"center",justifyContent:"space-between",borderBottomWidth:1,borderBottomColor:"#193047"},
+ logo:{fontSize:25,fontWeight:"900",color:"#fff"},accent:{color:"#a8e66b"},country:{fontSize:10,color:"#9aabc0",letterSpacing:1.2,fontWeight:"700"},
+ content:{padding:22,paddingBottom:40},eyebrow:{fontSize:10,color:"#a8e66b",letterSpacing:2,fontWeight:"800",marginBottom:10},
+ hero:{fontSize:37,lineHeight:43,fontWeight:"900",color:"#fff",marginBottom:12},heroSmall:{fontSize:29,fontWeight:"900",color:"#fff"},
+ sub:{fontSize:14,lineHeight:21,color:"#a9b8ca",marginBottom:20},panel:{backgroundColor:"#10243a",borderWidth:1,borderColor:"#23405b",borderRadius:20,padding:18,marginTop:16},
+ panelTitle:{fontSize:20,fontWeight:"800",color:"#fff",marginBottom:18},fieldWrap:{marginBottom:14},label:{fontSize:10,color:"#a6b7ca",fontWeight:"800",letterSpacing:1.1,marginBottom:7},
+ input:{height:50,borderRadius:11,backgroundColor:"#091a2b",borderWidth:1,borderColor:"#29435c",paddingHorizontal:13,color:"#fff",fontSize:14},
+ roleRow:{flexDirection:"row",flexWrap:"wrap",gap:8,marginBottom:15},choice:{paddingHorizontal:13,paddingVertical:10,borderRadius:10,borderWidth:1,borderColor:"#36506a",backgroundColor:"#0b1d30"},choiceActive:{backgroundColor:"#a8e66b",borderColor:"#a8e66b"},choiceText:{color:"#c5d1df",fontSize:12,fontWeight:"700"},choiceTextActive:{color:"#10200a"},
+ button:{height:52,backgroundColor:"#a8e66b",borderRadius:12,alignItems:"center",justifyContent:"center",marginTop:8},buttonText:{fontWeight:"900",color:"#10200a",fontSize:14},disabled:{opacity:.55},
+ hint:{fontSize:11,color:"#8da0b6",lineHeight:17,marginTop:12},footnote:{fontSize:11,color:"#8294a8",lineHeight:17,marginTop:18},
+ message:{color:"#c5e9a0",backgroundColor:"#163622",padding:12,borderRadius:10,marginTop:15,fontSize:12,lineHeight:18},
+ welcome:{flexDirection:"row",justifyContent:"space-between",alignItems:"center",marginBottom:18},avatar:{width:44,height:44,borderRadius:22,backgroundColor:"#a8e66b",alignItems:"center",justifyContent:"center"},avatarText:{fontSize:18,fontWeight:"900",color:"#10200a"},
+ status:{flexDirection:"row",alignItems:"center",gap:8,marginBottom:10},dot:{width:7,height:7,borderRadius:4,backgroundColor:"#a8e66b"},statusText:{fontSize:10,color:"#a8e66b",letterSpacing:1,fontWeight:"800"},
+ job:{padding:13,borderRadius:12,backgroundColor:"#0a1b2c",borderWidth:1,borderColor:"#28435d",marginBottom:9},jobTitle:{color:"#fff",fontSize:13,fontWeight:"800",textTransform:"capitalize",marginBottom:8},jobLine:{color:"#b4c2d1",fontSize:12,marginBottom:4},jobRef:{color:"#8da0b6",fontSize:9,marginTop:7,letterSpacing:1},vehicle:{color:"#d2e2cf",fontSize:12,paddingVertical:8},profileName:{fontSize:18,fontWeight:"800",color:"#fff",marginBottom:6},
+ tabbar:{height:64,backgroundColor:"#0c2034",borderTopWidth:1,borderTopColor:"#203a53",flexDirection:"row",alignItems:"center",justifyContent:"space-around"},tab:{flex:1,alignItems:"center",padding:12},tabText:{color:"#8294a8",fontSize:12,fontWeight:"700"},tabActive:{color:"#a8e66b"},link:{color:"#a8e66b",fontSize:12,fontWeight:"700",marginTop:14}
+});

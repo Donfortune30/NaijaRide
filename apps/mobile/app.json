@@ -1,1 +1,24 @@
-{"expo":{"name":"NaijaRide","slug":"naijaride","version":"0.1.0","orientation":"portrait","userInterfaceStyle":"dark","android":{"package":"com.naijaride.app"},"ios":{"bundleIdentifier":"com.naijaride.app"}}}
+{
+  "expo": {
+    "name": "NaijaRide",
+    "slug": "naijaride",
+    "scheme": "naijaride",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.naijaride.app"
+    },
+    "android": {
+      "package": "com.naijaride.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#071a2b"
+      }
+    },
+    "extra": {
+      "apiUrl": "https://naijaride-api.onrender.com"
+    }
+  }
+}
