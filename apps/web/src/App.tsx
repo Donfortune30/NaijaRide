@@ -8,7 +8,8 @@ type ServiceRequest = {
   id: string; service_type: Mode; status: string; pickup_label: string; destination_label: string;
   vehicle_category?: string | null; scheduled_at?: string | null; created_at?: string;
 };
-type GeoPoint = { lat: number; lon: number; display_name: string };\ntype Vehicle = { id:string; category:string; registration_number:string; make:string; model:string; colour:string; manufacture_year:number; verification_status:string; review_note?:string|null };
+type GeoPoint = { lat: number; lon: number; display_name: string };
+type Vehicle = { id:string; category:string; registration_number:string; make:string; model:string; colour:string; manufacture_year:number; verification_status:string; review_note?:string|null };
 
 async function api<T>(path: string, options: { method?: string; body?: unknown; token?: string } = {}): Promise<T> {
   const response = await fetch(`${API}${path}`, {
@@ -58,7 +59,9 @@ function App() {
   const [vehicle, setVehicle] = useState("Standard car");
   const [requests, setRequests] = useState<ServiceRequest[]>([]);
   const [jobs, setJobs] = useState<ServiceRequest[]>([]);
-  const [panelBusy, setPanelBusy] = useState(false);\n  const [vehicles,setVehicles]=useState<Vehicle[]>([]);\n  const [vehicleForm,setVehicleForm]=useState({category:"sedan",registrationNumber:"",make:"",model:"",colour:"",manufactureYear:String(new Date().getFullYear()),capacityKg:"",driverLicenseNumber:"",insurancePolicyNumber:""});
+  const [panelBusy, setPanelBusy] = useState(false);
+  const [vehicles,setVehicles]=useState<Vehicle[]>([]);
+  const [vehicleForm,setVehicleForm]=useState({category:"sedan",registrationNumber:"",make:"",model:"",colour:"",manufactureYear:String(new Date().getFullYear()),capacityKg:"",driverLicenseNumber:"",insurancePolicyNumber:""});
 
   const loadCustomerRequests = useCallback(async () => {
     if (!token || user?.role !== "customer") return;
@@ -87,7 +90,8 @@ function App() {
   }, [token, user]);
 
   useEffect(() => { void loadCustomerRequests(); }, [loadCustomerRequests]);
-  useEffect(() => { void loadJobs(); }, [loadJobs]);\n  useEffect(() => { void loadVehicles(); }, [loadVehicles]);
+  useEffect(() => { void loadJobs(); }, [loadJobs]);
+  useEffect(() => { void loadVehicles(); }, [loadVehicles]);
 
   async function requestCode(event: FormEvent) {
     event.preventDefault(); setError(""); setNotice("");
