@@ -1,9 +1,10 @@
 import { Router } from "express";
 import { z } from "zod";
 import { pool } from "../db";
-import { requireActive, requireRoles } from "../auth";
+import { authenticate, requireActive, requireRoles } from "../auth";
 
 const router=Router();
+router.use(authenticate);
 const createSchema=z.object({
  requestId:z.string().uuid(),
  category:z.enum(["emergency","safety_concern","accident","harassment","vehicle_issue","other"]),
