@@ -3,7 +3,7 @@
     "name": "NaijaRide",
     "slug": "naijaride",
     "scheme": "naijaride",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "newArchEnabled": true,
@@ -15,7 +15,8 @@
       "package": "com.naijaride.app",
       "adaptiveIcon": {
         "backgroundColor": "#071a2b"
-      }
+      },
+      "versionCode": 2
     },
     "extra": {
       "apiUrl": "https://naijaride-api.onrender.com"
