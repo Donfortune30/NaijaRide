@@ -1,10 +1,11 @@
 import { Router } from "express";
 import { z } from "zod";
 import { pool } from "../db";
-import { requireActive, requireRoles } from "../auth";
+import { authenticate, requireActive, requireRoles } from "../auth";
 import { calculateFare } from "../pricing";
 
 const router = Router();
+router.use(authenticate);
 
 const createSchema = z.object({
   service: z.enum(["ride", "haul"]),
