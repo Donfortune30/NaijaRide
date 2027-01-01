@@ -95,6 +95,26 @@ router.post("/otp/verify", async (req, res, next) => {
   finally { client.release(); }
 });
 
+// Development-only session creation. This route is deliberately unavailable in production.
+router.post("/dev/session", async (req, res, next) => {
+  if (process.env.NODE_ENV === "production") return res.status(404).json({ error: "Not found" });
+  const parsed = requestSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid development account details", details: parsed.error.flatten() });
+  if (!pool) return res.status(503).json({ error: "Account service is not connected to its database" });
+  if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) return res.status(503).json({ error: "Authentication security is not configured" });
+  try {
+    const { phone, fullName, role } = parsed.data;
+    const result = await pool.query(
+      "INSERT INTO users(full_name,phone_e164,role,account_status) VALUES($1,$2,$3,$4) ON CONFLICT(phone_e164) DO UPDATE SET full_name=EXCLUDED.full_name RETURNING id,full_name,phone_e164,role,account_status",
+      [fullName, phone, role, role === "customer" ? "active" : "pending"]
+    );
+    const user = result.rows[0];
+    const accessToken = issueAccessToken({ id: user.id, role: user.role, accountStatus: user.account_status });
+    return res.json({ accessToken, tokenType: "Bearer", expiresInSeconds: 3600,
+      user: { id: user.id, fullName: user.full_name, phone: user.phone_e164, role: user.role, accountStatus: user.account_status }, developmentOnly: true });
+  } catch (error) { return next(error); }
+});
+
 router.get("/me", authenticate, async (req, res, next) => {
   if (!pool || !req.authUser) return res.status(503).json({ error: "Account service unavailable" });
   try {
