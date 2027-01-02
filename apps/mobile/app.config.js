@@ -3,21 +3,14 @@ module.exports = ({ config }) => {
   const iosGoogleMapsApiKey = process.env.GOOGLE_MAPS_IOS_API_KEY || "";
   const plugins = [...(config.plugins || [])];
 
-  // Expo SDK 58 release builds enable R8 full-mode shrinking. react-native-maps
-  // 1.29.11 pulls WorkManager 2.9.1 / Room 2.5.0, whose consumer rules do not
-  // preserve the generated database and input-merger constructors. Without
-  // these rules, WorkManager's AndroidX Startup initializer can crash the app
-  // before React Native starts.
-  plugins.push([
-    "expo-build-properties",
-    {
-      android: {
-        extraProguardRules:
-          "-keep class * extends androidx.room.RoomDatabase { <init>(); }\\n" +
-          "-keep class * extends androidx.work.InputMerger { <init>(); }"
-      }
+  // Preserve constructors removed by R8 full-mode in Expo SDK 58 release APKs.
+  // react-native-maps 1.29.11 brings WorkManager 2.9.1 / Room 2.5.0, whose
+  // consumer rules do not retain these generated constructors.
+  plugins.push(["expo-build-properties", {
+    android: {
+      extraProguardRules: "-keep class * extends androidx.room.RoomDatabase { <init>(); }\n-keep class * extends androidx.work.InputMerger { <init>(); }"
     }
-  ]);
+  }]);
 
   if (androidGoogleMapsApiKey || iosGoogleMapsApiKey) {
     plugins.push(["react-native-maps", {
